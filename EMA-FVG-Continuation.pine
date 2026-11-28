@@ -1,0 +1,85 @@
+
+//@version=6
+indicator("EMA FVG Continuation", overlay = true)
+
+// ==================================================
+// CONFIGURATION
+// ==================================================
+
+const int EMA_FAST_LENGTH = 20
+const int EMA_SLOW_LENGTH = 50
+
+const string TF_H1 = "60"
+const string TF_M15 = "15"
+
+// ==================================================
+// TREND ENGINE
+// ==================================================
+
+getTrend() =>
+    float fast = ta.ema(close, EMA_FAST_LENGTH)
+    float slow = ta.ema(close, EMA_SLOW_LENGTH)
+
+    bool bullish = close > fast and close > slow and fast > slow
+    bool bearish = close < fast and close < slow and fast < slow
+
+    int direction = bullish ? 1 : bearish ? -1 : 0
+    direction
+
+// ==================================================
+// CURRENT TIMEFRAME EMAS
+// ==================================================
+
+float ema20 = ta.ema(close, EMA_FAST_LENGTH)
+float ema50 = ta.ema(close, EMA_SLOW_LENGTH)
+
+plot(ema20, title = "EMA 20", color = color.aqua, linewidth = 1)
+plot(ema50, title = "EMA 50", color = color.orange, linewidth = 1)
+
+// ==================================================
+// MULTI-TIMEFRAME TREND
+// ==================================================
+
+int h1Trend = request.security(
+     syminfo.tickerid,
+     TF_H1,
+     getTrend()[1],
+     lookahead = barmerge.lookahead_on
+)
+
+int m15Trend = request.security(
+     syminfo.tickerid,
+     TF_M15,
+     getTrend()[1],
+     lookahead = barmerge.lookahead_on
+)
+
+// ==================================================
+// HUD RENDERER
+// ==================================================
+
+getTrendText(int direction) =>
+    direction == 1 ? "BULLISH" : direction == -1 ? "BEARISH" : "NEUTRAL"
+
+getTrendColor(int direction) =>
+    direction == 1 ? color.new(color.green, 15) :
+     direction == -1 ? color.new(color.red, 15) :
+     color.new(color.gray, 35)
+
+var table trendHud = table.new(
+     position.top_right,
+     2,
+     3,
+     border_width = 1,
+     frame_color = color.new(color.gray, 50)
+)
+
+if barstate.islast
+    table.cell(trendHud, 0, 0, "TIMEFRAME", text_color = color.white, bgcolor = color.new(color.black, 0))
+    table.cell(trendHud, 1, 0, "DIRECTION", text_color = color.white, bgcolor = color.new(color.black, 0))
+
+    table.cell(trendHud, 0, 1, "H1", text_color = color.white, bgcolor = color.new(color.black, 20))
+    table.cell(trendHud, 1, 1, getTrendText(h1Trend), text_color = color.white, bgcolor = getTrendColor(h1Trend))
+
+    table.cell(trendHud, 0, 2, "M15", text_color = color.white, bgcolor = color.new(color.black, 20))
+    table.cell(trendHud, 1, 2, getTrendText(m15Trend), text_color = color.white, bgcolor = getTrendColor(m15Trend))
