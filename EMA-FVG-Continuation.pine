@@ -297,7 +297,7 @@ bool m15FvgValid = (
      h1Trend == -1 and hasBearishM15Fvg
 )
 
-bool directionAuthorized = trendAlignment and m15FvgValid
+bool contextAuthorized = trendAlignment and m15FvgValid
 
 // ==================================================
 // 11. HUD HELPERS
@@ -389,12 +389,11 @@ if barstate.islast
          bgcolor = h1Trend == 0 ? color.gray : getChecklistColor(m15FvgValid))
 
     // AUTHORIZATION
-    table.cell(trendHud, 0, 6, "ENTRY AUTHORIZATION",
+    table.cell(trendHud, 0, 6, "CONTEXT VALIDATION",
          text_color = color.white,
          bgcolor = color.new(color.black, 20))
 
     table.cell(trendHud, 1, 6,
-         directionAuthorized ? "AUTHORIZED" : "BLOCKED",
+         contextAuthorized ? "READY" : "WAITING",
          text_color = color.white,
-         bgcolor = directionAuthorized ? color.new(color.green, 15) : color.new(color.red, 15))
-
+         bgcolor = contextAuthorized ? color.new(color.green, 15) : color.new(color.red, 15))
