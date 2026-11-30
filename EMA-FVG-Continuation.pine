@@ -231,7 +231,7 @@ isRelevantFvg(int direction, float zoneTop, float zoneBottom) =>
 // Bullish: blue tones. M15 is lighter; M5 is deeper.
 // Bearish: red tones. M15 is lighter; M5 is deeper.
 getFvgColor(bool isM15, int direction) =>
-    isM15 ? (direction == 1 ? color.rgb(100, 181, 246) : color.rgb(239, 83, 80)) : (direction == 1 ? color.rgb(21, 101, 192) : color.rgb(183, 28, 28))
+    isM15 ? (direction == 1 ? #55D6BE : #F06470) : (direction == 1 ? #3977D5 : #B85C83)
 
 // ==================================================
 // 10-11. UPDATE FVG VISIBILITY ONLY WHEN CONTEXT CHANGES
