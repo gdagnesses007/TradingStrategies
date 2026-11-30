@@ -798,11 +798,11 @@ if barstate.islastconfirmedhistory or (barstate.islast and barstate.isconfirmed)
 
             label entryLabel = label.new(rightTime, entryPrice, "ENTRY", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.gray, 15), textcolor = color.white, size = size.tiny)
             label stopLabel = label.new(rightTime, stopPrice, "SL", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.red, 10), textcolor = color.white, size = size.tiny)
-            
+
             label targetLabel1R = label.new(rightTime, targetPrice1R, "TP 1R", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.green, 10), textcolor = color.white, size = size.tiny)
             label targetLabel2R = label.new(rightTime, targetPrice2R, "TP 2R", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.green, 10), textcolor = color.white, size = size.tiny)
             label targetLabel3R = label.new(rightTime, targetPrice3R, "TP 3R", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.green, 10), textcolor = color.white, size = size.tiny)
-            
+
             array.push(positionLabels, entryLabel)
             array.push(positionLabels, stopLabel)
 
@@ -811,142 +811,123 @@ if barstate.islastconfirmedhistory or (barstate.islast and barstate.isconfirmed)
             array.push(positionLabels, targetLabel3R)
 
 // ==================================================
-// 17. HUD HELPERS
+// 17. HUD THEME & HELPERS
 // ==================================================
 
+bool SHOW_HUD = input.bool(true, "Show HUD", group = "HUD")
+string HUD_POS_INPUT = input.string("Top Right", "HUD Position", options = ["Top Right", "Top Left", "Middle Right", "Bottom Right", "Bottom Left"], group = "HUD")
+string HUD_SIZE_INPUT = input.string("Normal", "HUD Text Size", options = ["Small", "Normal", "Large"], group = "HUD")
+
+string HUD_POSITION = HUD_POS_INPUT == "Top Left" ? position.top_left :
+     HUD_POS_INPUT == "Middle Right" ? position.middle_right :
+     HUD_POS_INPUT == "Bottom Right" ? position.bottom_right :
+     HUD_POS_INPUT == "Bottom Left" ? position.bottom_left :
+     position.top_right
+
+string HUD_TEXT_SIZE = HUD_SIZE_INPUT == "Small" ? size.small : HUD_SIZE_INPUT == "Large" ? size.large : size.normal
+
+// Palette (dark glass panel)
+const color C_BG = #0E1117
+const color C_BG_ALT = #121722
+const color C_HEADER = #161C2A
+const color C_SECTION = #0B0E14
+const color C_BORDER = #232A3B
+const color C_TEXT = #E6E9F0
+const color C_MUTED = #7C869B
+const color C_ACCENT = #6C8CFF
+const color C_GREEN = #2EBD85
+const color C_RED = #F6465D
+const color C_AMBER = #F0B90B
+const color C_NEUTRAL = #5D667A
+
+// Blend two colors (t = 0 -> c1, t = 1 -> c2). Gives a solid "tinted" cell
+// that looks the same on light and dark chart themes.
+mixColor(color c1, color c2, float t) =>
+    color.rgb(
+         color.r(c1) * (1 - t) + color.r(c2) * t,
+         color.g(c1) * (1 - t) + color.g(c2) * t,
+         color.b(c1) * (1 - t) + color.b(c2) * t
+    )
+
 getTrendText(int direction) =>
-    direction == 1 ? "BULLISH" : direction == -1 ? "BEARISH" : "NEUTRAL"
+    direction == 1 ? "▲ BULLISH" : direction == -1 ? "▼ BEARISH" : "— NEUTRAL"
 
 getTrendColor(int direction) =>
-    direction == 1 ? color.new(color.green, 15) :
-     direction == -1 ? color.new(color.red, 15) :
-     color.new(color.gray, 35)
+    direction == 1 ? C_GREEN : direction == -1 ? C_RED : C_NEUTRAL
 
 getChecklistText(bool completed) =>
-    completed ? "COMPLETED" : "WAITING"
+    completed ? "✔ READY" : "WAITING"
 
 getChecklistColor(bool completed) =>
-    completed ? color.new(color.green, 15) : color.new(color.gray, 35)
+    completed ? C_GREEN : C_NEUTRAL
 
+hudSection(table t, int row, string title) =>
+    table.cell(t, 0, row, "", bgcolor = C_SECTION)
+    table.cell(t, 1, row, title, text_color = C_ACCENT, bgcolor = C_SECTION, text_halign = text.align_left, text_size = size.tiny)
+    table.cell(t, 2, row, "", bgcolor = C_SECTION)
+
+hudRow(table t, int row, string label, string value, color stateColor) =>
+    color rowBg = row % 2 == 0 ? C_BG : C_BG_ALT
+    table.cell(t, 0, row, "●", text_color = stateColor, bgcolor = rowBg, text_halign = text.align_center, text_size = size.tiny)
+    table.cell(t, 1, row, label, text_color = C_MUTED, bgcolor = rowBg, text_halign = text.align_left, text_size = HUD_TEXT_SIZE)
+    table.cell(t, 2, row, value, text_color = stateColor, bgcolor = mixColor(rowBg, stateColor, 0.16), text_halign = text.align_center, text_size = HUD_TEXT_SIZE, text_font_family = font.family_monospace)
 
 // ==================================================
 // 18. HUD RENDERER
 // ==================================================
 
 var table trendHud = table.new(
-     position.top_right,
-     2,
-     11,
-     border_width = 1,
-     frame_color = color.new(color.gray, 50)
+     HUD_POSITION,
+     3,
+     14,
+     bgcolor = C_BG,
+     frame_color = C_BORDER,
+     frame_width = 1,
+     border_width = 0
 )
 
-if barstate.islast
+if barstate.islast and SHOW_HUD
 
-    // HEADER
-    table.cell(trendHud, 0, 0, "STRATEGY CHECKLIST",
-         text_color = color.white,
-         bgcolor = color.black)
+    // ---- setup progress (6 steps) ----
+    bool entryDone = bullishEntrySignal or bearishEntrySignal or hasTriggeredSetup
+    int steps = (trendAlignment ? 1 : 0) + (m15FvgValid ? 1 : 0) + (m5FvgValid ? 1 : 0) +
+         (fvgOverlapAvailable ? 1 : 0) + (hasTouchedSetup ? 1 : 0) + (entryDone ? 1 : 0)
+    color progressColor = steps == 6 ? C_GREEN : steps >= 3 ? C_AMBER : C_NEUTRAL
+    string progressBar = str.repeat("▰", steps) + str.repeat("▱", 6 - steps) + "  " + str.tostring(steps) + "/6"
 
-    table.cell(trendHud, 1, 0, "STATUS",
-         text_color = color.white,
-         bgcolor = color.black)
+    // ---- header ----
+    table.cell(trendHud, 0, 0, "◆", text_color = C_ACCENT, bgcolor = C_HEADER, text_halign = text.align_center, text_size = HUD_TEXT_SIZE)
+    table.cell(trendHud, 1, 0, "EMA FVG CONTINUATION", text_color = C_TEXT, bgcolor = C_HEADER, text_halign = text.align_left, text_size = HUD_TEXT_SIZE)
+    table.cell(trendHud, 2, 0, progressBar, text_color = progressColor, bgcolor = C_HEADER, text_halign = text.align_center, text_size = HUD_TEXT_SIZE, text_font_family = font.family_monospace)
 
-    // H1
-    table.cell(trendHud, 0, 1, "H1 DIRECTION",
-         text_color = color.white,
-         bgcolor = color.new(color.black, 20))
+    // ---- trend ----
+    hudSection(trendHud, 1, "TREND")
+    hudRow(trendHud, 2, "H1", getTrendText(h1Trend), getTrendColor(h1Trend))
+    hudRow(trendHud, 3, "M15", getTrendText(m15Trend), getTrendColor(m15Trend))
+    hudRow(trendHud, 4, "M5", getTrendText(m5Trend), getTrendColor(m5Trend))
+    hudRow(trendHud, 5, "3 TF Alignment", trendAlignment ? "✔ ALIGNED" : "✖ BLOCKED", trendAlignment ? C_GREEN : C_RED)
 
-    table.cell(trendHud, 1, 1, getTrendText(h1Trend),
-         text_color = color.white,
-         bgcolor = getTrendColor(h1Trend))
+    // ---- fvg zones ----
+    hudSection(trendHud, 6, "FVG ZONES")
+    hudRow(trendHud, 7, "M15 FVG", h1FvgTrend == 0 ? "WAIT H1" : getChecklistText(m15FvgValid), h1FvgTrend == 0 ? C_NEUTRAL : getChecklistColor(m15FvgValid))
+    hudRow(trendHud, 8, "M5 FVG", h1FvgTrend == 0 ? "WAIT H1" : getChecklistText(m5FvgValid), h1FvgTrend == 0 ? C_NEUTRAL : getChecklistColor(m5FvgValid))
+    hudRow(trendHud, 9, "M15 + M5 FVGs", fvgSetsAvailable ? "✔ BOTH" : "WAITING", fvgSetsAvailable ? C_GREEN : C_NEUTRAL)
+    hudRow(trendHud, 10, "Overlap", fvgOverlapAvailable ? "◉ CONFLUENCE" : "NO OVERLAP", fvgOverlapAvailable ? C_AMBER : C_NEUTRAL)
 
-    // M15
-    table.cell(trendHud, 0, 2, "M15 DIRECTION",
-         text_color = color.white,
-         bgcolor = color.new(color.black, 20))
+    // ---- entry ----
+    hudSection(trendHud, 11, "ENTRY")
+    hudRow(trendHud, 12, "Zone Contact", hasTouchedSetup ? "✔ TOUCHED" : "WAITING", hasTouchedSetup ? C_AMBER : C_NEUTRAL)
 
-    table.cell(trendHud, 1, 2, getTrendText(m15Trend),
-         text_color = color.white,
-         bgcolor = getTrendColor(m15Trend))
+    string entryStatus = not isM5Chart ? "USE M5 CHART" :
+         bullishEntrySignal ? "▲ BUY CONFIRMED" :
+         bearishEntrySignal ? "▼ SELL CONFIRMED" :
+         hasTriggeredSetup ? "TRIGGERED" :
+         hasTouchedSetup ? "WAITING BREAK" : "WAITING"
 
-    // M5
-    table.cell(trendHud, 0, 3, "M5 DIRECTION",
-         text_color = color.white,
-         bgcolor = color.new(color.black, 20))
+    color entryStatusColor = not isM5Chart ? C_AMBER :
+         bullishEntrySignal ? C_GREEN :
+         bearishEntrySignal ? C_RED :
+         hasTriggeredSetup ? C_GREEN :
+         hasTouchedSetup ? C_AMBER : C_NEUTRAL
 
-    table.cell(trendHud, 1, 3, getTrendText(m5Trend),
-         text_color = color.white,
-         bgcolor = getTrendColor(m5Trend))
-
-    // ALIGNMENT
-    table.cell(trendHud, 0, 4, "3 TF ALIGNMENT",
-         text_color = color.white,
-         bgcolor = color.new(color.black, 20))
-
-    table.cell(trendHud, 1, 4,
-         trendAlignment ? "ALIGNED" : "BLOCKED",
-         text_color = color.white,
-         bgcolor = trendAlignment ? color.new(color.green, 15) : color.new(color.red, 15))
-
-    // M15 FVG
-    table.cell(trendHud, 0, 5, "M15 FVG",
-         text_color = color.white,
-         bgcolor = color.new(color.black, 20))
-
-    table.cell(trendHud, 1, 5,
-         h1FvgTrend == 0 ? "WAIT H1" : getChecklistText(m15FvgValid),
-         text_color = color.white,
-         bgcolor = h1FvgTrend == 0 ? color.gray : getChecklistColor(m15FvgValid))
-
-    // M5 FVG
-    table.cell(trendHud, 0, 6, "M5 FVG",
-         text_color = color.white,
-         bgcolor = color.new(color.black, 20))
-
-    table.cell(trendHud, 1, 6,
-         h1FvgTrend == 0 ? "WAIT H1" : getChecklistText(m5FvgValid),
-         text_color = color.white,
-         bgcolor = h1FvgTrend == 0 ? color.gray : getChecklistColor(m5FvgValid))
-
-    // CONTEXT VALIDATION
-    table.cell(trendHud, 0, 7, "M15 + M5 FVGs",
-         text_color = color.white,
-         bgcolor = color.new(color.black, 20))
-
-    table.cell(trendHud, 1, 7,
-         fvgSetsAvailable ? "BOTH AVAILABLE" : "WAITING",
-         text_color = color.white,
-         bgcolor = fvgSetsAvailable ? color.new(color.green, 15) : color.new(color.red, 15))
-
-    // FVG CONFLUENCE
-    table.cell(trendHud, 0, 8, "M15 + M5 OVERLAP",
-         text_color = color.white,
-         bgcolor = color.new(color.black, 20))
-
-    table.cell(trendHud, 1, 8,
-         fvgOverlapAvailable ? "CONFLUENCE" : "NO OVERLAP",
-         text_color = color.white,
-         bgcolor = fvgOverlapAvailable ? color.new(color.orange, 10) : color.new(color.gray, 35))
-
-    // ZONE CONTACT
-    table.cell(trendHud, 0, 9, "CONFLUENCE CONTACT",
-         text_color = color.white,
-         bgcolor = color.new(color.black, 20))
-
-    table.cell(trendHud, 1, 9,
-         hasTouchedSetup ? "ZONE TOUCHED" : "WAITING FOR TOUCH",
-         text_color = color.white,
-         bgcolor = hasTouchedSetup ? color.new(color.orange, 10) : color.new(color.gray, 35))
-
-    // ENTRY CONFIRMATION
-    table.cell(trendHud, 0, 10, "M5 ENTRY",
-         text_color = color.white,
-         bgcolor = color.new(color.black, 20))
-
-    string entryStatus = not isM5Chart ? "USE M5 CHART" : bullishEntrySignal ? "BUY CONFIRMED" : bearishEntrySignal ? "SELL CONFIRMED" : hasTriggeredSetup ? "TRIGGERED" : hasTouchedSetup ? "WAITING BREAK" : "WAITING"
-    color entryStatusColor = bullishEntrySignal ? color.new(color.green, 5) : bearishEntrySignal ? color.new(color.red, 5) : hasTriggeredSetup ? color.new(color.green, 25) : color.new(color.gray, 35)
-
-    table.cell(trendHud, 1, 10, entryStatus,
-         text_color = color.white,
-         bgcolor = entryStatusColor)
+    hudRow(trendHud, 13, "M5 Entry", entryStatus, entryStatusColor)
