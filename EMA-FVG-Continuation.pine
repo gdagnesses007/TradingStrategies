@@ -10,6 +10,7 @@ type SetupState
     int touchBar
     bool triggered
     int lastSeenBar
+    float extremePrice
 
 // ==================================================
 // 1. CONFIGURATION
@@ -22,7 +23,8 @@ const string TF_H1 = "60"
 const string TF_M15 = "15"
 const string TF_M5 = "5"
 
-const int MAX_FVGS = 40
+// Keep the most recent 20 zones per timeframe to bound pair comparisons.
+const int MAX_FVGS = 20
 
 int H1_FVG_FILTER_EMA = input.int(
      50,
@@ -526,6 +528,8 @@ array.clear(displayOverlapBottoms)
 int overlapCount = 0
 bool bullishEntrySignal = false
 bool bearishEntrySignal = false
+float bullishEntryStop = na
+float bearishEntryStop = na
 bool hasTouchedSetup = false
 bool hasTriggeredSetup = false
 bool isM5Chart = timeframe.period == TF_M5
@@ -570,7 +574,7 @@ if h1Trend != 0 and array.size(m15FvgBoxes) > 0 and array.size(m5FvgBoxes) > 0
                             if map.contains(setupStates, setupKey)
                                 setup := map.get(setupStates, setupKey)
                             else
-                                setup := SetupState.new(false, na, false, bar_index)
+                                setup := SetupState.new(false, na, false, bar_index, na)
 
                             setup.lastSeenBar := bar_index
 
@@ -578,6 +582,9 @@ if h1Trend != 0 and array.size(m15FvgBoxes) > 0 and array.size(m5FvgBoxes) > 0
                             if zoneTouchedNow and not setup.touched
                                 setup.touched := true
                                 setup.touchBar := bar_index
+                                setup.extremePrice := direction15 == 1 ? low : high
+                            else if setup.touched and not setup.triggered
+                                setup.extremePrice := direction15 == 1 ? math.min(setup.extremePrice, low) : math.max(setup.extremePrice, high)
 
                             bool bullishConfirmation = (
                                  direction15 == 1 and
@@ -608,10 +615,12 @@ if h1Trend != 0 and array.size(m15FvgBoxes) > 0 and array.size(m5FvgBoxes) > 0
 
                             if canConfirm and bullishConfirmation
                                 bullishEntrySignal := true
+                                bullishEntryStop := na(bullishEntryStop) ? setup.extremePrice : math.min(bullishEntryStop, setup.extremePrice)
                                 setup.triggered := true
 
                             if canConfirm and bearishConfirmation
                                 bearishEntrySignal := true
+                                bearishEntryStop := na(bearishEntryStop) ? setup.extremePrice : math.max(bearishEntryStop, setup.extremePrice)
                                 setup.triggered := true
 
                             if setup.touched
@@ -623,13 +632,17 @@ if h1Trend != 0 and array.size(m15FvgBoxes) > 0 and array.size(m5FvgBoxes) > 0
                             map.put(setupStates, setupKey, setup)
 
 // Remove states for pairs that no longer have a valid overlap.
-array<string> setupKeys = map.keys(setupStates)
-if array.size(setupKeys) > 0
-    for k = 0 to array.size(setupKeys) - 1
-        string setupKey = array.get(setupKeys, k)
-        SetupState setup = map.get(setupStates, setupKey)
-        if setup.lastSeenBar != bar_index
-            map.remove(setupStates, setupKey)
+// Stale setup cleanup is intentionally periodic instead of running on
+// every historical candle. Pair keys are stable, so delayed cleanup does
+// not affect active setup tracking or entry confirmation.
+if bar_index % 15 == 0
+    array<string> setupKeys = map.keys(setupStates)
+    if array.size(setupKeys) > 0
+        for k = 0 to array.size(setupKeys) - 1
+            string setupKey = array.get(setupKeys, k)
+            SetupState setup = map.get(setupStates, setupKey)
+            if setup.lastSeenBar < bar_index - 1
+                map.remove(setupStates, setupKey)
 
 // Rebuild drawings only on the last chart bar, using the overlaps
 // already calculated above (no second M15 x M5 scan).
@@ -667,7 +680,7 @@ plotshape(bearishEntrySignal, title = "Bearish Entry", style = shape.triangledow
 // Draw position objects only once on the last confirmed chart bar.
 // This avoids creating/deleting drawing objects on every historical signal.
 var array<int> positionDirections = array.new<int>()
-var array<int> positionBars = array.new<int>()
+var array<int> positionTimes = array.new<int>()
 var array<float> positionEntries = array.new<float>()
 var array<float> positionStops = array.new<float>()
 
@@ -678,25 +691,25 @@ var array<label> positionLabels = array.new<label>()
 if SHOW_POSITION_TOOL and isM5Chart and barstate.isconfirmed
     if bullishEntrySignal
         float entryPrice = close
-        float stopPrice = low
+        float stopPrice = bullishEntryStop
         if entryPrice - stopPrice > syminfo.mintick
             array.push(positionDirections, 1)
-            array.push(positionBars, bar_index)
+            array.push(positionTimes, time)
             array.push(positionEntries, entryPrice)
             array.push(positionStops, stopPrice)
 
     if bearishEntrySignal
         float entryPrice = close
-        float stopPrice = high
+        float stopPrice = bearishEntryStop
         if stopPrice - entryPrice > syminfo.mintick
             array.push(positionDirections, -1)
-            array.push(positionBars, bar_index)
+            array.push(positionTimes, time)
             array.push(positionEntries, entryPrice)
             array.push(positionStops, stopPrice)
 
     while array.size(positionDirections) > MAX_POSITION_DRAWINGS
         array.shift(positionDirections)
-        array.shift(positionBars)
+        array.shift(positionTimes)
         array.shift(positionEntries)
         array.shift(positionStops)
 
@@ -719,39 +732,43 @@ if barstate.islastconfirmedhistory or (barstate.islast and barstate.isconfirmed)
     if SHOW_POSITION_TOOL and isM5Chart and array.size(positionDirections) > 0
         for i = 0 to array.size(positionDirections) - 1
             int direction = array.get(positionDirections, i)
-            int signalBar = array.get(positionBars, i)
+            int signalTime = array.get(positionTimes, i)
             float entryPrice = array.get(positionEntries, i)
             float stopPrice = array.get(positionStops, i)
             float riskDistance = direction == 1 ? entryPrice - stopPrice : stopPrice - entryPrice
             float targetPrice = direction == 1 ? entryPrice + riskDistance * 2.0 : entryPrice - riskDistance * 2.0
-            int rightBar = signalBar + POSITION_EXTENSION
+            int rightTime = signalTime + POSITION_EXTENSION * timeframe.in_seconds(timeframe.period) * 1000
 
             box profitBox = na
             box riskBox = na
 
             if direction == 1
                 profitBox := box.new(
-                     left = signalBar, top = targetPrice,
-                     right = rightBar, bottom = entryPrice,
+                     left = signalTime, top = targetPrice,
+                     right = rightTime, bottom = entryPrice,
+                     xloc = xloc.bar_time,
                      bgcolor = color.new(color.green, 84),
                      border_color = color.new(color.green, 15)
                 )
                 riskBox := box.new(
-                     left = signalBar, top = entryPrice,
-                     right = rightBar, bottom = stopPrice,
+                     left = signalTime, top = entryPrice,
+                     right = rightTime, bottom = stopPrice,
+                     xloc = xloc.bar_time,
                      bgcolor = color.new(color.red, 84),
                      border_color = color.new(color.red, 15)
                 )
             else
                 profitBox := box.new(
-                     left = signalBar, top = entryPrice,
-                     right = rightBar, bottom = targetPrice,
+                     left = signalTime, top = entryPrice,
+                     right = rightTime, bottom = targetPrice,
+                     xloc = xloc.bar_time,
                      bgcolor = color.new(color.green, 84),
                      border_color = color.new(color.green, 15)
                 )
                 riskBox := box.new(
-                     left = signalBar, top = stopPrice,
-                     right = rightBar, bottom = entryPrice,
+                     left = signalTime, top = stopPrice,
+                     right = rightTime, bottom = entryPrice,
+                     xloc = xloc.bar_time,
                      bgcolor = color.new(color.red, 84),
                      border_color = color.new(color.red, 15)
                 )
@@ -759,16 +776,16 @@ if barstate.islastconfirmedhistory or (barstate.islast and barstate.isconfirmed)
             array.push(positionBoxes, profitBox)
             array.push(positionBoxes, riskBox)
 
-            line entryLine = line.new(signalBar, entryPrice, rightBar, entryPrice, color = color.white, width = 1)
-            line stopLine = line.new(signalBar, stopPrice, rightBar, stopPrice, color = color.red, width = 1)
-            line targetLine = line.new(signalBar, targetPrice, rightBar, targetPrice, color = color.green, width = 1)
+            line entryLine = line.new(signalTime, entryPrice, rightTime, entryPrice, xloc = xloc.bar_time, color = color.white, width = 1)
+            line stopLine = line.new(signalTime, stopPrice, rightTime, stopPrice, xloc = xloc.bar_time, color = color.red, width = 1)
+            line targetLine = line.new(signalTime, targetPrice, rightTime, targetPrice, xloc = xloc.bar_time, color = color.green, width = 1)
             array.push(positionLines, entryLine)
             array.push(positionLines, stopLine)
             array.push(positionLines, targetLine)
 
-            label entryLabel = label.new(rightBar, entryPrice, "ENTRY", style = label.style_label_left, color = color.new(color.gray, 15), textcolor = color.white, size = size.tiny)
-            label stopLabel = label.new(rightBar, stopPrice, "SL", style = label.style_label_left, color = color.new(color.red, 10), textcolor = color.white, size = size.tiny)
-            label targetLabel = label.new(rightBar, targetPrice, "TP 2R", style = label.style_label_left, color = color.new(color.green, 10), textcolor = color.white, size = size.tiny)
+            label entryLabel = label.new(rightTime, entryPrice, "ENTRY", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.gray, 15), textcolor = color.white, size = size.tiny)
+            label stopLabel = label.new(rightTime, stopPrice, "SL", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.red, 10), textcolor = color.white, size = size.tiny)
+            label targetLabel = label.new(rightTime, targetPrice, "TP 2R", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.green, 10), textcolor = color.white, size = size.tiny)
             array.push(positionLabels, entryLabel)
             array.push(positionLabels, stopLabel)
             array.push(positionLabels, targetLabel)
