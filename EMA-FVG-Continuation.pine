@@ -475,6 +475,83 @@ bool m5FvgValid = (
 bool fvgSetsAvailable = m15FvgValid and m5FvgValid
 
 // ==================================================
+// 15. FVG CONFLUENCE (M15 + M5 OVERLAP)
+// ==================================================
+
+const int MAX_OVERLAP_ZONES = 20
+
+var array<box> overlapBoxes = array.new<box>()
+
+int overlapCount = 0
+
+if h1Trend != 0 and array.size(m15FvgBoxes) > 0 and array.size(m5FvgBoxes) > 0
+    for i = 0 to array.size(m15FvgBoxes) - 1
+        int direction15 = array.get(m15FvgDirections, i)
+        float top15 = array.get(m15FvgTops, i)
+        float bottom15 = array.get(m15FvgBottoms, i)
+        bool relevant15 = isRelevantFvg(direction15, top15, bottom15)
+
+        if relevant15
+            for j = 0 to array.size(m5FvgBoxes) - 1
+                int direction5 = array.get(m5FvgDirections, j)
+                float top5 = array.get(m5FvgTops, j)
+                float bottom5 = array.get(m5FvgBottoms, j)
+                bool relevant5 = isRelevantFvg(direction5, top5, bottom5)
+
+                bool sameDirection = direction15 == direction5
+                float overlapTop = math.min(top15, top5)
+                float overlapBottom = math.max(bottom15, bottom5)
+                bool overlaps = overlapTop > overlapBottom
+
+                if relevant5 and sameDirection and overlaps
+                    overlapCount += 1
+
+
+if barstate.islast
+    // Rebuild confluence drawings on the last bar to reflect current filters.
+    // Pine can execute a 0 to -1 loop once, so guard the array access explicitly.
+    if array.size(overlapBoxes) > 0
+        for i = 0 to array.size(overlapBoxes) - 1
+            box.delete(array.get(overlapBoxes, i))
+    array.clear(overlapBoxes)
+
+    if h1Trend != 0 and array.size(m15FvgBoxes) > 0 and array.size(m5FvgBoxes) > 0
+        for i = 0 to array.size(m15FvgBoxes) - 1
+            int direction15 = array.get(m15FvgDirections, i)
+            float top15 = array.get(m15FvgTops, i)
+            float bottom15 = array.get(m15FvgBottoms, i)
+
+            if isRelevantFvg(direction15, top15, bottom15)
+                for j = 0 to array.size(m5FvgBoxes) - 1
+                    int direction5 = array.get(m5FvgDirections, j)
+                    float top5 = array.get(m5FvgTops, j)
+                    float bottom5 = array.get(m5FvgBottoms, j)
+
+                    float overlapTop = math.min(top15, top5)
+                    float overlapBottom = math.max(bottom15, bottom5)
+                    bool validOverlap = direction15 == direction5 and isRelevantFvg(direction5, top5, bottom5) and overlapTop > overlapBottom
+
+                    if validOverlap and array.size(overlapBoxes) < MAX_OVERLAP_ZONES
+                        int left15 = box.get_left(array.get(m15FvgBoxes, i))
+                        int left5 = box.get_left(array.get(m5FvgBoxes, j))
+                        int overlapLeft = math.max(left15, left5)
+
+                        box overlapBox = box.new(
+                             left = overlapLeft,
+                             top = overlapTop,
+                             right = time,
+                             bottom = overlapBottom,
+                             xloc = xloc.bar_time,
+                             extend = extend.right,
+                             bgcolor = color.new(color.yellow, 78),
+                             border_color = color.new(color.yellow, 15),
+                             border_width = 2
+                        )
+                        array.push(overlapBoxes, overlapBox)
+
+bool fvgOverlapAvailable = overlapCount > 0
+
+// ==================================================
 // 15. HUD HELPERS
 // ==================================================
 
@@ -500,7 +577,7 @@ getChecklistColor(bool completed) =>
 var table trendHud = table.new(
      position.top_right,
      2,
-     8,
+     9,
      border_width = 1,
      frame_color = color.new(color.gray, 50)
 )
@@ -582,3 +659,13 @@ if barstate.islast
          fvgSetsAvailable ? "BOTH AVAILABLE" : "WAITING",
          text_color = color.white,
          bgcolor = fvgSetsAvailable ? color.new(color.green, 15) : color.new(color.red, 15))
+
+    // FVG CONFLUENCE
+    table.cell(trendHud, 0, 8, "M15 + M5 OVERLAP",
+         text_color = color.white,
+         bgcolor = color.new(color.black, 20))
+
+    table.cell(trendHud, 1, 8,
+         fvgOverlapAvailable ? "CONFLUENCE" : "NO OVERLAP",
+         text_color = color.white,
+         bgcolor = fvgOverlapAvailable ? color.new(color.orange, 10) : color.new(color.gray, 35))
