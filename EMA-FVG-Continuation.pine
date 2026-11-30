@@ -1,5 +1,5 @@
 //@version=6
-indicator("EMA FVG Continuation", overlay = true, max_boxes_count = 100)
+indicator("EMA FVG Continuation", overlay = true, max_boxes_count = 100, max_lines_count = 100, max_labels_count = 100)
 
 // ==================================================
 // SETUP STATE MODEL
@@ -29,6 +29,10 @@ int H1_FVG_FILTER_EMA = input.int(
      "H1 FVG Filter EMA",
      options = [20, 50]
 )
+
+bool SHOW_POSITION_TOOL = input.bool(true, "Show Long/Short Position")
+int POSITION_EXTENSION = input.int(20, "Position Drawing Length (bars)", minval = 1, maxval = 200)
+int MAX_POSITION_DRAWINGS = input.int(10, "Keep Last N Positions", minval = 1, maxval = 30)
 
 // ==================================================
 // 2. TREND ENGINE
@@ -654,6 +658,120 @@ bool fvgOverlapAvailable = overlapCount > 0
 
 plotshape(bullishEntrySignal, title = "Bullish Entry", style = shape.triangleup, location = location.belowbar, color = color.lime, size = size.small, text = "BUY")
 plotshape(bearishEntrySignal, title = "Bearish Entry", style = shape.triangledown, location = location.abovebar, color = color.red, size = size.small, text = "SELL")
+
+// ==================================================
+// 16. LONG / SHORT POSITION DRAWINGS (1:2 RR)
+// ==================================================
+
+// Store the latest confirmed signals during the historical pass.
+// Draw position objects only once on the last confirmed chart bar.
+// This avoids creating/deleting drawing objects on every historical signal.
+var array<int> positionDirections = array.new<int>()
+var array<int> positionBars = array.new<int>()
+var array<float> positionEntries = array.new<float>()
+var array<float> positionStops = array.new<float>()
+
+var array<box> positionBoxes = array.new<box>()
+var array<line> positionLines = array.new<line>()
+var array<label> positionLabels = array.new<label>()
+
+if SHOW_POSITION_TOOL and isM5Chart and barstate.isconfirmed
+    if bullishEntrySignal
+        float entryPrice = close
+        float stopPrice = low
+        if entryPrice - stopPrice > syminfo.mintick
+            array.push(positionDirections, 1)
+            array.push(positionBars, bar_index)
+            array.push(positionEntries, entryPrice)
+            array.push(positionStops, stopPrice)
+
+    if bearishEntrySignal
+        float entryPrice = close
+        float stopPrice = high
+        if stopPrice - entryPrice > syminfo.mintick
+            array.push(positionDirections, -1)
+            array.push(positionBars, bar_index)
+            array.push(positionEntries, entryPrice)
+            array.push(positionStops, stopPrice)
+
+    while array.size(positionDirections) > MAX_POSITION_DRAWINGS
+        array.shift(positionDirections)
+        array.shift(positionBars)
+        array.shift(positionEntries)
+        array.shift(positionStops)
+
+// Position drawings are rendered only on the last confirmed bar.
+if barstate.islastconfirmedhistory or (barstate.islast and barstate.isconfirmed)
+    if array.size(positionBoxes) > 0
+        for i = 0 to array.size(positionBoxes) - 1
+            box.delete(array.get(positionBoxes, i))
+    if array.size(positionLines) > 0
+        for i = 0 to array.size(positionLines) - 1
+            line.delete(array.get(positionLines, i))
+    if array.size(positionLabels) > 0
+        for i = 0 to array.size(positionLabels) - 1
+            label.delete(array.get(positionLabels, i))
+
+    array.clear(positionBoxes)
+    array.clear(positionLines)
+    array.clear(positionLabels)
+
+    if SHOW_POSITION_TOOL and isM5Chart and array.size(positionDirections) > 0
+        for i = 0 to array.size(positionDirections) - 1
+            int direction = array.get(positionDirections, i)
+            int signalBar = array.get(positionBars, i)
+            float entryPrice = array.get(positionEntries, i)
+            float stopPrice = array.get(positionStops, i)
+            float riskDistance = direction == 1 ? entryPrice - stopPrice : stopPrice - entryPrice
+            float targetPrice = direction == 1 ? entryPrice + riskDistance * 2.0 : entryPrice - riskDistance * 2.0
+            int rightBar = signalBar + POSITION_EXTENSION
+
+            box profitBox = na
+            box riskBox = na
+
+            if direction == 1
+                profitBox := box.new(
+                     left = signalBar, top = targetPrice,
+                     right = rightBar, bottom = entryPrice,
+                     bgcolor = color.new(color.green, 84),
+                     border_color = color.new(color.green, 15)
+                )
+                riskBox := box.new(
+                     left = signalBar, top = entryPrice,
+                     right = rightBar, bottom = stopPrice,
+                     bgcolor = color.new(color.red, 84),
+                     border_color = color.new(color.red, 15)
+                )
+            else
+                profitBox := box.new(
+                     left = signalBar, top = entryPrice,
+                     right = rightBar, bottom = targetPrice,
+                     bgcolor = color.new(color.green, 84),
+                     border_color = color.new(color.green, 15)
+                )
+                riskBox := box.new(
+                     left = signalBar, top = stopPrice,
+                     right = rightBar, bottom = entryPrice,
+                     bgcolor = color.new(color.red, 84),
+                     border_color = color.new(color.red, 15)
+                )
+
+            array.push(positionBoxes, profitBox)
+            array.push(positionBoxes, riskBox)
+
+            line entryLine = line.new(signalBar, entryPrice, rightBar, entryPrice, color = color.white, width = 1)
+            line stopLine = line.new(signalBar, stopPrice, rightBar, stopPrice, color = color.red, width = 1)
+            line targetLine = line.new(signalBar, targetPrice, rightBar, targetPrice, color = color.green, width = 1)
+            array.push(positionLines, entryLine)
+            array.push(positionLines, stopLine)
+            array.push(positionLines, targetLine)
+
+            label entryLabel = label.new(rightBar, entryPrice, "ENTRY", style = label.style_label_left, color = color.new(color.gray, 15), textcolor = color.white, size = size.tiny)
+            label stopLabel = label.new(rightBar, stopPrice, "SL", style = label.style_label_left, color = color.new(color.red, 10), textcolor = color.white, size = size.tiny)
+            label targetLabel = label.new(rightBar, targetPrice, "TP 2R", style = label.style_label_left, color = color.new(color.green, 10), textcolor = color.white, size = size.tiny)
+            array.push(positionLabels, entryLabel)
+            array.push(positionLabels, stopLabel)
+            array.push(positionLabels, targetLabel)
 
 // ==================================================
 // 17. HUD HELPERS
