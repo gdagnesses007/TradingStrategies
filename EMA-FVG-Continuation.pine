@@ -179,75 +179,56 @@ var int lastProcessedM5Time = na
 // ==================================================
 
 isRelevantFvg(int direction, float zoneTop, float zoneBottom) =>
+    // A FVG is relevant when at least part of its zone is
+    // located on the trend side of the selected H1 EMA.
+    // All valid FVGs are stored; this filter controls visibility and availability.
     bool bullishRelevant = (
          h1Trend == 1 and
          direction == 1 and
-         zoneBottom > h1FilterEma
+         zoneTop > h1FilterEma
     )
 
     bool bearishRelevant = (
          h1Trend == -1 and
          direction == -1 and
-         zoneTop < h1FilterEma
+         zoneBottom < h1FilterEma
     )
 
     bullishRelevant or bearishRelevant
 
 // ==================================================
-// 10. REMOVE IRRELEVANT M15 FVGs
+// 10. UPDATE M15 FVG VISIBILITY
 // ==================================================
 
 if array.size(m15FvgBoxes) > 0
-    int i = array.size(m15FvgBoxes) - 1
-
-    while i >= 0
+    for i = 0 to array.size(m15FvgBoxes) - 1
         float zoneTop = array.get(m15FvgTops, i)
         float zoneBottom = array.get(m15FvgBottoms, i)
         int direction = array.get(m15FvgDirections, i)
+        box currentBox = array.get(m15FvgBoxes, i)
 
-        bool relevant = isRelevantFvg(
-             direction,
-             zoneTop,
-             zoneBottom
-        )
+        bool relevant = isRelevantFvg(direction, zoneTop, zoneBottom)
+        color zoneColor = direction == 1 ? color.green : color.red
 
-        if not relevant
-            box.delete(array.get(m15FvgBoxes, i))
-
-            array.remove(m15FvgBoxes, i)
-            array.remove(m15FvgTops, i)
-            array.remove(m15FvgBottoms, i)
-            array.remove(m15FvgDirections, i)
-
-        i -= 1
+        box.set_bgcolor(currentBox, relevant ? color.new(zoneColor, 87) : color.new(zoneColor, 100))
+        box.set_border_color(currentBox, relevant ? color.new(zoneColor, 35) : color.new(zoneColor, 100))
 
 // ==================================================
-// 11. REMOVE IRRELEVANT M5 FVGs
+// 11. UPDATE M5 FVG VISIBILITY
 // ==================================================
 
 if array.size(m5FvgBoxes) > 0
-    int i = array.size(m5FvgBoxes) - 1
-
-    while i >= 0
+    for i = 0 to array.size(m5FvgBoxes) - 1
         float zoneTop = array.get(m5FvgTops, i)
         float zoneBottom = array.get(m5FvgBottoms, i)
         int direction = array.get(m5FvgDirections, i)
+        box currentBox = array.get(m5FvgBoxes, i)
 
-        bool relevant = isRelevantFvg(
-             direction,
-             zoneTop,
-             zoneBottom
-        )
+        bool relevant = isRelevantFvg(direction, zoneTop, zoneBottom)
+        color zoneColor = direction == 1 ? color.aqua : color.blue
 
-        if not relevant
-            box.delete(array.get(m5FvgBoxes, i))
-
-            array.remove(m5FvgBoxes, i)
-            array.remove(m5FvgTops, i)
-            array.remove(m5FvgBottoms, i)
-            array.remove(m5FvgDirections, i)
-
-        i -= 1
+        box.set_bgcolor(currentBox, relevant ? color.new(zoneColor, 88) : color.new(zoneColor, 100))
+        box.set_border_color(currentBox, relevant ? color.new(zoneColor, 25) : color.new(zoneColor, 100))
 
 // ==================================================
 // 12. PROCESS CLOSED M15 CANDLES
@@ -292,11 +273,7 @@ if newM15Close
     // 12.2 CREATE RELEVANT BULLISH M15 FVG
     // ----------------------------------------------
 
-    if newBullishM15Fvg and isRelevantFvg(
-         1,
-         bullishM15Top,
-         bullishM15Bottom
-    )
+    if newBullishM15Fvg
         box newBox = box.new(
              left = m15FvgLeftTime,
              top = bullishM15Top,
@@ -304,8 +281,8 @@ if newM15Close
              bottom = bullishM15Bottom,
              xloc = xloc.bar_time,
              extend = extend.right,
-             bgcolor = color.new(color.green, 87),
-             border_color = color.new(color.green, 35)
+             bgcolor = isRelevantFvg(1, bullishM15Top, bullishM15Bottom) ? color.new(color.green, 87) : color.new(color.green, 100),
+             border_color = isRelevantFvg(1, bullishM15Top, bullishM15Bottom) ? color.new(color.green, 35) : color.new(color.green, 100)
         )
 
         array.push(m15FvgBoxes, newBox)
@@ -317,11 +294,7 @@ if newM15Close
     // 12.3 CREATE RELEVANT BEARISH M15 FVG
     // ----------------------------------------------
 
-    if newBearishM15Fvg and isRelevantFvg(
-         -1,
-         bearishM15Top,
-         bearishM15Bottom
-    )
+    if newBearishM15Fvg
         box newBox = box.new(
              left = m15FvgLeftTime,
              top = bearishM15Top,
@@ -329,8 +302,8 @@ if newM15Close
              bottom = bearishM15Bottom,
              xloc = xloc.bar_time,
              extend = extend.right,
-             bgcolor = color.new(color.red, 87),
-             border_color = color.new(color.red, 35)
+             bgcolor = isRelevantFvg(-1, bearishM15Top, bearishM15Bottom) ? color.new(color.red, 87) : color.new(color.red, 100),
+             border_color = isRelevantFvg(-1, bearishM15Top, bearishM15Bottom) ? color.new(color.red, 35) : color.new(color.red, 100)
         )
 
         array.push(m15FvgBoxes, newBox)
@@ -393,11 +366,7 @@ if newM5Close
     // 13.2 CREATE RELEVANT BULLISH M5 FVG
     // ----------------------------------------------
 
-    if newBullishM5Fvg and isRelevantFvg(
-         1,
-         bullishM5Top,
-         bullishM5Bottom
-    )
+    if newBullishM5Fvg
         box newBox = box.new(
              left = m5FvgLeftTime,
              top = bullishM5Top,
@@ -405,8 +374,8 @@ if newM5Close
              bottom = bullishM5Bottom,
              xloc = xloc.bar_time,
              extend = extend.right,
-             bgcolor = color.new(color.aqua, 88),
-             border_color = color.new(color.aqua, 25)
+             bgcolor = isRelevantFvg(1, bullishM5Top, bullishM5Bottom) ? color.new(color.aqua, 88) : color.new(color.aqua, 100),
+             border_color = isRelevantFvg(1, bullishM5Top, bullishM5Bottom) ? color.new(color.aqua, 25) : color.new(color.aqua, 100)
         )
 
         array.push(m5FvgBoxes, newBox)
@@ -418,11 +387,7 @@ if newM5Close
     // 13.3 CREATE RELEVANT BEARISH M5 FVG
     // ----------------------------------------------
 
-    if newBearishM5Fvg and isRelevantFvg(
-         -1,
-         bearishM5Top,
-         bearishM5Bottom
-    )
+    if newBearishM5Fvg
         box newBox = box.new(
              left = m5FvgLeftTime,
              top = bearishM5Top,
@@ -430,8 +395,8 @@ if newM5Close
              bottom = bearishM5Bottom,
              xloc = xloc.bar_time,
              extend = extend.right,
-             bgcolor = color.new(color.blue, 88),
-             border_color = color.new(color.blue, 25)
+             bgcolor = isRelevantFvg(-1, bearishM5Top, bearishM5Bottom) ? color.new(color.blue, 88) : color.new(color.blue, 100),
+             border_color = isRelevantFvg(-1, bearishM5Top, bearishM5Bottom) ? color.new(color.blue, 25) : color.new(color.blue, 100)
         )
 
         array.push(m5FvgBoxes, newBox)
@@ -457,28 +422,42 @@ if newM5Close
 
 bool hasBullishM15Fvg = false
 bool hasBearishM15Fvg = false
+int m15RelevantCount = 0
 
 if array.size(m15FvgDirections) > 0
     for i = 0 to array.size(m15FvgDirections) - 1
         int direction = array.get(m15FvgDirections, i)
+        float zoneTop = array.get(m15FvgTops, i)
+        float zoneBottom = array.get(m15FvgBottoms, i)
+        bool relevant = isRelevantFvg(direction, zoneTop, zoneBottom)
 
-        if direction == 1
+        if relevant
+            m15RelevantCount += 1
+
+        if relevant and direction == 1
             hasBullishM15Fvg := true
 
-        if direction == -1
+        if relevant and direction == -1
             hasBearishM15Fvg := true
 
 bool hasBullishM5Fvg = false
 bool hasBearishM5Fvg = false
+int m5RelevantCount = 0
 
 if array.size(m5FvgDirections) > 0
     for i = 0 to array.size(m5FvgDirections) - 1
         int direction = array.get(m5FvgDirections, i)
+        float zoneTop = array.get(m5FvgTops, i)
+        float zoneBottom = array.get(m5FvgBottoms, i)
+        bool relevant = isRelevantFvg(direction, zoneTop, zoneBottom)
 
-        if direction == 1
+        if relevant
+            m5RelevantCount += 1
+
+        if relevant and direction == 1
             hasBullishM5Fvg := true
 
-        if direction == -1
+        if relevant and direction == -1
             hasBearishM5Fvg := true
 
 bool m15FvgValid = (
