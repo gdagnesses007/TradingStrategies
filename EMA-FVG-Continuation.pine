@@ -1,5 +1,5 @@
 //@version=6
-indicator("EMA FVG Continuation", overlay = true, max_boxes_count = 100, max_lines_count = 100, max_labels_count = 100)
+indicator("EMA FVG Continuation", overlay = true, max_boxes_count = 500, max_lines_count = 500, max_labels_count = 500)
 
 // ==================================================
 // SETUP STATE MODEL
@@ -35,6 +35,21 @@ int H1_FVG_FILTER_EMA = input.int(
 bool SHOW_POSITION_TOOL = input.bool(true, "Show Long/Short Position")
 int POSITION_EXTENSION = input.int(20, "Position Drawing Length (bars)", minval = 1, maxval = 200)
 int MAX_POSITION_DRAWINGS = input.int(10, "Keep Last N Positions", minval = 1, maxval = 30)
+
+// FVG style
+color FVG_M15_BULL = input.color(#10B981, "M15 Bullish", group = "FVG Style")
+color FVG_M15_BEAR = input.color(#F43F5E, "M15 Bearish", group = "FVG Style")
+color FVG_M5_BULL = input.color(#38BDF8, "M5 Bullish", group = "FVG Style")
+color FVG_M5_BEAR = input.color(#C084FC, "M5 Bearish", group = "FVG Style")
+int FVG_FILL_TRANSP = input.int(88, "Fill Transparency", minval = 60, maxval = 98, group = "FVG Style")
+int FVG_BORDER_TRANSP = input.int(40, "Border Transparency", minval = 0, maxval = 95, group = "FVG Style")
+bool FVG_SHOW_LABELS = input.bool(true, "Show Zone Labels (M15 ▲ / M5 ▼)", group = "FVG Style")
+
+// Position style
+color POS_PROFIT_COLOR = input.color(#10B981, "Profit Color", group = "Position Style")
+color POS_LOSS_COLOR = input.color(#F43F5E, "Loss Color", group = "Position Style")
+color POS_ENTRY_COLOR = input.color(#94A3B8, "Entry Color", group = "Position Style")
+bool POS_SHOW_PRICES = input.bool(true, "Show Prices In Labels", group = "Position Style")
 
 // ==================================================
 // 2. TREND ENGINE
@@ -227,11 +242,22 @@ isRelevantFvg(int direction, float zoneTop, float zoneBottom) =>
 
     bullishRelevant or bearishRelevant
 
-// Distinct colors by timeframe and direction.
-// Bullish: blue tones. M15 is lighter; M5 is deeper.
-// Bearish: red tones. M15 is lighter; M5 is deeper.
+// Palette by timeframe and direction (editable in "FVG Style").
+// M15: emerald / rose  |  M5: sky / violet.
 getFvgColor(bool isM15, int direction) =>
-    isM15 ? (direction == 1 ? #55D6BE : #F06470) : (direction == 1 ? #3977D5 : #B85C83)
+    isM15 ? (direction == 1 ? FVG_M15_BULL : FVG_M15_BEAR) : (direction == 1 ? FVG_M5_BULL : FVG_M5_BEAR)
+
+getFvgFill(bool isM15, int direction, bool relevant) =>
+    color.new(getFvgColor(isM15, direction), relevant ? FVG_FILL_TRANSP : 100)
+
+getFvgBorder(bool isM15, int direction, bool relevant) =>
+    color.new(getFvgColor(isM15, direction), relevant ? FVG_BORDER_TRANSP : 100)
+
+getFvgText(bool isM15, int direction, bool relevant) =>
+    color.new(getFvgColor(isM15, direction), relevant ? 10 : 100)
+
+getFvgLabel(bool isM15, int direction) =>
+    FVG_SHOW_LABELS ? (isM15 ? "M15 " : "M5 ") + (direction == 1 ? "▲" : "▼") : ""
 
 // ==================================================
 // 10-11. UPDATE FVG VISIBILITY ONLY WHEN CONTEXT CHANGES
@@ -255,10 +281,10 @@ if fvgVisibilityChanged
             box currentBox = array.get(m15FvgBoxes, i)
 
             bool relevant = isRelevantFvg(direction, zoneTop, zoneBottom)
-            color zoneColor = getFvgColor(true, direction)
 
-            box.set_bgcolor(currentBox, relevant ? color.new(zoneColor, 87) : color.new(zoneColor, 100))
-            box.set_border_color(currentBox, relevant ? color.new(zoneColor, 35) : color.new(zoneColor, 100))
+            box.set_bgcolor(currentBox, getFvgFill(true, direction, relevant))
+            box.set_border_color(currentBox, getFvgBorder(true, direction, relevant))
+            box.set_text_color(currentBox, getFvgText(true, direction, relevant))
 
     if array.size(m5FvgBoxes) > 0
         for i = 0 to array.size(m5FvgBoxes) - 1
@@ -268,10 +294,10 @@ if fvgVisibilityChanged
             box currentBox = array.get(m5FvgBoxes, i)
 
             bool relevant = isRelevantFvg(direction, zoneTop, zoneBottom)
-            color zoneColor = getFvgColor(false, direction)
 
-            box.set_bgcolor(currentBox, relevant ? color.new(zoneColor, 88) : color.new(zoneColor, 100))
-            box.set_border_color(currentBox, relevant ? color.new(zoneColor, 25) : color.new(zoneColor, 100))
+            box.set_bgcolor(currentBox, getFvgFill(false, direction, relevant))
+            box.set_border_color(currentBox, getFvgBorder(false, direction, relevant))
+            box.set_text_color(currentBox, getFvgText(false, direction, relevant))
 
     lastVisibilityTrend := h1FvgTrend
     lastVisibilityFilterEma := h1FilterEma
@@ -328,8 +354,15 @@ if newM15Close
              bottom = bullishM15Bottom,
              xloc = xloc.bar_time,
              extend = extend.right,
-             bgcolor = isRelevantFvg(1, bullishM15Top, bullishM15Bottom) ? color.new(getFvgColor(true, 1), 87) : color.new(getFvgColor(true, 1), 100),
-             border_color = isRelevantFvg(1, bullishM15Top, bullishM15Bottom) ? color.new(getFvgColor(true, 1), 35) : color.new(getFvgColor(true, 1), 100)
+             bgcolor = getFvgFill(true, 1, isRelevantFvg(1, bullishM15Top, bullishM15Bottom)),
+             border_color = getFvgBorder(true, 1, isRelevantFvg(1, bullishM15Top, bullishM15Bottom)),
+             border_width = 2,
+             border_style = line.style_solid,
+             text = getFvgLabel(true, 1),
+             text_size = size.tiny,
+             text_color = getFvgText(true, 1, isRelevantFvg(1, bullishM15Top, bullishM15Bottom)),
+             text_halign = text.align_right,
+             text_valign = text.align_center
         )
 
         array.push(m15FvgBoxes, newBox)
@@ -350,8 +383,15 @@ if newM15Close
              bottom = bearishM15Bottom,
              xloc = xloc.bar_time,
              extend = extend.right,
-             bgcolor = isRelevantFvg(-1, bearishM15Top, bearishM15Bottom) ? color.new(getFvgColor(true, -1), 87) : color.new(getFvgColor(true, -1), 100),
-             border_color = isRelevantFvg(-1, bearishM15Top, bearishM15Bottom) ? color.new(getFvgColor(true, -1), 35) : color.new(getFvgColor(true, -1), 100)
+             bgcolor = getFvgFill(true, -1, isRelevantFvg(-1, bearishM15Top, bearishM15Bottom)),
+             border_color = getFvgBorder(true, -1, isRelevantFvg(-1, bearishM15Top, bearishM15Bottom)),
+             border_width = 2,
+             border_style = line.style_solid,
+             text = getFvgLabel(true, -1),
+             text_size = size.tiny,
+             text_color = getFvgText(true, -1, isRelevantFvg(-1, bearishM15Top, bearishM15Bottom)),
+             text_halign = text.align_right,
+             text_valign = text.align_center
         )
 
         array.push(m15FvgBoxes, newBox)
@@ -424,8 +464,15 @@ if newM5Close
              bottom = bullishM5Bottom,
              xloc = xloc.bar_time,
              extend = extend.right,
-             bgcolor = isRelevantFvg(1, bullishM5Top, bullishM5Bottom) ? color.new(getFvgColor(false, 1), 87) : color.new(getFvgColor(false, 1), 100),
-             border_color = isRelevantFvg(1, bullishM5Top, bullishM5Bottom) ? color.new(getFvgColor(false, 1), 35) : color.new(getFvgColor(false, 1), 100)
+             bgcolor = getFvgFill(false, 1, isRelevantFvg(1, bullishM5Top, bullishM5Bottom)),
+             border_color = getFvgBorder(false, 1, isRelevantFvg(1, bullishM5Top, bullishM5Bottom)),
+             border_width = 1,
+             border_style = line.style_dashed,
+             text = getFvgLabel(false, 1),
+             text_size = size.tiny,
+             text_color = getFvgText(false, 1, isRelevantFvg(1, bullishM5Top, bullishM5Bottom)),
+             text_halign = text.align_right,
+             text_valign = text.align_center
         )
 
         array.push(m5FvgBoxes, newBox)
@@ -446,8 +493,15 @@ if newM5Close
              bottom = bearishM5Bottom,
              xloc = xloc.bar_time,
              extend = extend.right,
-             bgcolor = isRelevantFvg(-1, bearishM5Top, bearishM5Bottom) ? color.new(getFvgColor(false, -1), 87) : color.new(getFvgColor(false, -1), 100),
-             border_color = isRelevantFvg(-1, bearishM5Top, bearishM5Bottom) ? color.new(getFvgColor(false, -1), 35) : color.new(getFvgColor(false, -1), 100)
+             bgcolor = getFvgFill(false, -1, isRelevantFvg(-1, bearishM5Top, bearishM5Bottom)),
+             border_color = getFvgBorder(false, -1, isRelevantFvg(-1, bearishM5Top, bearishM5Bottom)),
+             border_width = 1,
+             border_style = line.style_dashed,
+             text = getFvgLabel(false, -1),
+             text_size = size.tiny,
+             text_color = getFvgText(false, -1, isRelevantFvg(-1, bearishM5Top, bearishM5Bottom)),
+             text_halign = text.align_right,
+             text_valign = text.align_center
         )
 
         array.push(m5FvgBoxes, newBox)
@@ -671,12 +725,15 @@ if bar_index % 15 == 0
 bool fvgOverlapAvailable = overlapCount > 0
 
 // ==================================================
-// 16. LONG / SHORT POSITION DRAWINGS (1:2 RR)
+// 16. LONG / SHORT POSITION DRAWINGS (1R / 2R / 3R)
 // ==================================================
 
 // Store the latest confirmed signals during the historical pass.
 // Draw position objects only once on the last confirmed chart bar.
 // This avoids creating/deleting drawing objects on every historical signal.
+fmtPrice(float price) =>
+    POS_SHOW_PRICES ? "  ·  " + str.tostring(price, format.mintick) : ""
+
 var array<int> positionDirections = array.new<int>()
 var array<int> positionTimes = array.new<int>()
 var array<float> positionEntries = array.new<float>()
@@ -728,87 +785,74 @@ if barstate.islastconfirmedhistory or (barstate.islast and barstate.isconfirmed)
     array.clear(positionLabels)
 
     if SHOW_POSITION_TOOL and isM5Chart and array.size(positionDirections) > 0
+        int barMs = timeframe.in_seconds(timeframe.period) * 1000
+        color chipBg = #0E1117
+
         for i = 0 to array.size(positionDirections) - 1
             int direction = array.get(positionDirections, i)
             int signalTime = array.get(positionTimes, i)
             float entryPrice = array.get(positionEntries, i)
             float stopPrice = array.get(positionStops, i)
-            float riskDistance = direction == 1 ? entryPrice - stopPrice : stopPrice - entryPrice
+            bool isLong = direction == 1
+            float riskDistance = isLong ? entryPrice - stopPrice : stopPrice - entryPrice
+            float riskPct = riskDistance / entryPrice * 100
 
-            float targetPrice1R = direction == 1 ? entryPrice + riskDistance * 1.0 : entryPrice - riskDistance * 1.0
-            float targetPrice2R = direction == 1 ? entryPrice + riskDistance * 2.0 : entryPrice - riskDistance * 2.0
-            float targetPrice3R = direction == 1 ? entryPrice + riskDistance * 3.0 : entryPrice - riskDistance * 3.0
+            float tp1 = isLong ? entryPrice + riskDistance : entryPrice - riskDistance
+            float tp2 = isLong ? entryPrice + riskDistance * 2.0 : entryPrice - riskDistance * 2.0
+            float tp3 = isLong ? entryPrice + riskDistance * 3.0 : entryPrice - riskDistance * 3.0
 
-            int rightTime = signalTime + POSITION_EXTENSION * timeframe.in_seconds(timeframe.period) * 1000
+            int rightTime = signalTime + POSITION_EXTENSION * barMs
+            int spineTime = signalTime + int(barMs * 0.35)
 
-            box profitBox = na
-            box riskBox = na
+            // --- Profit zones: progressively stronger fill per R step ---
+            box z1 = box.new(signalTime, math.max(entryPrice, tp1), rightTime, math.min(entryPrice, tp1), xloc = xloc.bar_time, bgcolor = color.new(POS_PROFIT_COLOR, 90), border_color = na)
+            box z2 = box.new(signalTime, math.max(tp1, tp2), rightTime, math.min(tp1, tp2), xloc = xloc.bar_time, bgcolor = color.new(POS_PROFIT_COLOR, 84), border_color = na)
+            box z3 = box.new(signalTime, math.max(tp2, tp3), rightTime, math.min(tp2, tp3), xloc = xloc.bar_time, bgcolor = color.new(POS_PROFIT_COLOR, 78), border_color = na)
 
-            if direction == 1
-                profitBox := box.new(
-                     left = signalTime, top = targetPrice3R,
-                     right = rightTime, bottom = entryPrice,
-                     xloc = xloc.bar_time,
-                     bgcolor = color.new(color.green, 84),
-                     border_color = color.new(color.green, 15),
-                     border_width = 0
-                )
-                riskBox := box.new(
-                     left = signalTime, top = entryPrice,
-                     right = rightTime, bottom = stopPrice,
-                     xloc = xloc.bar_time,
-                     bgcolor = color.new(color.red, 84),
-                     border_color = color.new(color.red, 15),
-                     border_width = 0
-                )
-            else
-                profitBox := box.new(
-                     left = signalTime, top = entryPrice,
-                     right = rightTime, bottom = targetPrice3R,
-                     xloc = xloc.bar_time,
-                     bgcolor = color.new(color.green, 84),
-                     border_color = color.new(color.green, 15),
-                     border_width = 0
-                )
-                riskBox := box.new(
-                     left = signalTime, top = stopPrice,
-                     right = rightTime, bottom = entryPrice,
-                     xloc = xloc.bar_time,
-                     bgcolor = color.new(color.red, 84),
-                     border_color = color.new(color.red, 15),
-                     border_width = 0
-                )
+            // --- Risk zone ---
+            box riskBox = box.new(signalTime, math.max(entryPrice, stopPrice), rightTime, math.min(entryPrice, stopPrice), xloc = xloc.bar_time, bgcolor = color.new(POS_LOSS_COLOR, 82), border_color = na)
 
-            array.push(positionBoxes, profitBox)
+            // --- Accent spines on the left edge ---
+            box profitSpine = box.new(signalTime, math.max(entryPrice, tp3), spineTime, math.min(entryPrice, tp3), xloc = xloc.bar_time, bgcolor = color.new(POS_PROFIT_COLOR, 15), border_color = na)
+            box riskSpine = box.new(signalTime, math.max(entryPrice, stopPrice), spineTime, math.min(entryPrice, stopPrice), xloc = xloc.bar_time, bgcolor = color.new(POS_LOSS_COLOR, 15), border_color = na)
+
+            array.push(positionBoxes, z1)
+            array.push(positionBoxes, z2)
+            array.push(positionBoxes, z3)
             array.push(positionBoxes, riskBox)
+            array.push(positionBoxes, profitSpine)
+            array.push(positionBoxes, riskSpine)
 
-            line entryLine = line.new(signalTime, entryPrice, rightTime, entryPrice, xloc = xloc.bar_time, color = color.gray, width = 1)
-            line stopLine = line.new(signalTime, stopPrice, rightTime, stopPrice, xloc = xloc.bar_time, color = color.red, width = 1)
-
-            line targetLine1R = line.new(signalTime, targetPrice1R, rightTime, targetPrice1R, xloc = xloc.bar_time, color = color.green, width = 1)
-            line targetLine2R = line.new(signalTime, targetPrice2R, rightTime, targetPrice2R, xloc = xloc.bar_time, color = color.green, width = 1)
-            line targetLine3R = line.new(signalTime, targetPrice3R, rightTime, targetPrice3R, xloc = xloc.bar_time, color = color.green, width = 1)
+            // --- Lines ---
+            line entryLine = line.new(signalTime, entryPrice, rightTime, entryPrice, xloc = xloc.bar_time, color = POS_ENTRY_COLOR, style = line.style_dashed, width = 1)
+            line stopLine = line.new(signalTime, stopPrice, rightTime, stopPrice, xloc = xloc.bar_time, color = POS_LOSS_COLOR, style = line.style_solid, width = 1)
+            line tpLine1 = line.new(signalTime, tp1, rightTime, tp1, xloc = xloc.bar_time, color = color.new(POS_PROFIT_COLOR, 30), style = line.style_dotted, width = 1)
+            line tpLine2 = line.new(signalTime, tp2, rightTime, tp2, xloc = xloc.bar_time, color = color.new(POS_PROFIT_COLOR, 30), style = line.style_dotted, width = 1)
+            line tpLine3 = line.new(signalTime, tp3, rightTime, tp3, xloc = xloc.bar_time, color = POS_PROFIT_COLOR, style = line.style_solid, width = 1)
 
             array.push(positionLines, entryLine)
             array.push(positionLines, stopLine)
+            array.push(positionLines, tpLine1)
+            array.push(positionLines, tpLine2)
+            array.push(positionLines, tpLine3)
 
-            array.push(positionLines, targetLine1R)
-            array.push(positionLines, targetLine2R)
-            array.push(positionLines, targetLine3R)
+            // --- Labels ---
+            label entryLabel = label.new(rightTime, entryPrice, "ENTRY" + fmtPrice(entryPrice), xloc = xloc.bar_time, style = label.style_label_left, color = color.new(POS_ENTRY_COLOR, 15), textcolor = color.white, size = size.tiny)
+            label stopLabel = label.new(rightTime, stopPrice, "SL" + fmtPrice(stopPrice), xloc = xloc.bar_time, style = label.style_label_left, color = color.new(POS_LOSS_COLOR, 10), textcolor = color.white, size = size.tiny)
+            label tpLabel1 = label.new(rightTime, tp1, "TP 1R" + fmtPrice(tp1), xloc = xloc.bar_time, style = label.style_label_left, color = color.new(POS_PROFIT_COLOR, 30), textcolor = color.white, size = size.tiny)
+            label tpLabel2 = label.new(rightTime, tp2, "TP 2R" + fmtPrice(tp2), xloc = xloc.bar_time, style = label.style_label_left, color = color.new(POS_PROFIT_COLOR, 20), textcolor = color.white, size = size.tiny)
+            label tpLabel3 = label.new(rightTime, tp3, "TP 3R" + fmtPrice(tp3), xloc = xloc.bar_time, style = label.style_label_left, color = color.new(POS_PROFIT_COLOR, 8), textcolor = color.white, size = size.tiny)
 
-            label entryLabel = label.new(rightTime, entryPrice, "ENTRY", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.gray, 15), textcolor = color.white, size = size.tiny)
-            label stopLabel = label.new(rightTime, stopPrice, "SL", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.red, 10), textcolor = color.white, size = size.tiny)
-
-            label targetLabel1R = label.new(rightTime, targetPrice1R, "TP 1R", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.green, 10), textcolor = color.white, size = size.tiny)
-            label targetLabel2R = label.new(rightTime, targetPrice2R, "TP 2R", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.green, 10), textcolor = color.white, size = size.tiny)
-            label targetLabel3R = label.new(rightTime, targetPrice3R, "TP 3R", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.green, 10), textcolor = color.white, size = size.tiny)
+            // Direction chip at the outer edge of the position
+            string chipText = (isLong ? "▲ LONG" : "▼ SHORT") + "  ·  risk " + str.tostring(riskPct, "#.##") + "%"
+            label chip = label.new(signalTime, tp3, chipText, xloc = xloc.bar_time, style = isLong ? label.style_label_lower_left : label.style_label_upper_left, color = chipBg, textcolor = isLong ? POS_PROFIT_COLOR : POS_LOSS_COLOR, size = size.small)
 
             array.push(positionLabels, entryLabel)
             array.push(positionLabels, stopLabel)
-
-            array.push(positionLabels, targetLabel1R)
-            array.push(positionLabels, targetLabel2R)
-            array.push(positionLabels, targetLabel3R)
+            array.push(positionLabels, tpLabel1)
+            array.push(positionLabels, tpLabel2)
+            array.push(positionLabels, tpLabel3)
+            array.push(positionLabels, chip)
 
 // ==================================================
 // 17. HUD THEME & HELPERS
