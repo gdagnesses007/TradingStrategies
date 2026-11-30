@@ -15,7 +15,7 @@ const string TF_M5 = "5"
 const int MAX_FVGS = 40
 
 int H1_FVG_FILTER_EMA = input.int(
-     20,
+     50,
      "H1 FVG Filter EMA",
      options = [20, 50]
 )
@@ -101,13 +101,13 @@ getM15FvgData() =>
 [
      m15ClosedTime,
      m15ClosedClose,
-     fvgLeftTime,
-     newBullishFvg,
-     bullishTop,
-     bullishBottom,
-     newBearishFvg,
-     bearishTop,
-     bearishBottom
+     m15FvgLeftTime,
+     newBullishM15Fvg,
+     bullishM15Top,
+     bullishM15Bottom,
+     newBearishM15Fvg,
+     bearishM15Top,
+     bearishM15Bottom
 ] = request.security(
      syminfo.tickerid,
      TF_M15,
@@ -116,18 +116,66 @@ getM15FvgData() =>
 )
 
 // ==================================================
-// 6. FVG STORAGE
+// 6. M5 FVG DETECTION
 // ==================================================
 
-var array<box> fvgBoxes = array.new<box>()
-var array<float> fvgTops = array.new<float>()
-var array<float> fvgBottoms = array.new<float>()
-var array<int> fvgDirections = array.new<int>()
+getM5FvgData() =>
+    bool bullishFvg = low > high[2]
+    bool bearishFvg = high < low[2]
+
+    [
+         time[1],
+         close[1],
+         time[3],
+         bullishFvg[1],
+         low[1],
+         high[3],
+         bearishFvg[1],
+         low[3],
+         high[1]
+    ]
+
+[
+     m5ClosedTime,
+     m5ClosedClose,
+     m5FvgLeftTime,
+     newBullishM5Fvg,
+     bullishM5Top,
+     bullishM5Bottom,
+     newBearishM5Fvg,
+     bearishM5Top,
+     bearishM5Bottom
+] = request.security(
+     syminfo.tickerid,
+     TF_M5,
+     getM5FvgData(),
+     lookahead = barmerge.lookahead_on
+)
+
+// ==================================================
+// 7. M15 FVG STORAGE
+// ==================================================
+
+var array<box> m15FvgBoxes = array.new<box>()
+var array<float> m15FvgTops = array.new<float>()
+var array<float> m15FvgBottoms = array.new<float>()
+var array<int> m15FvgDirections = array.new<int>()
 
 var int lastProcessedM15Time = na
 
 // ==================================================
-// 7. FVG FILTER
+// 8. M5 FVG STORAGE
+// ==================================================
+
+var array<box> m5FvgBoxes = array.new<box>()
+var array<float> m5FvgTops = array.new<float>()
+var array<float> m5FvgBottoms = array.new<float>()
+var array<int> m5FvgDirections = array.new<int>()
+
+var int lastProcessedM5Time = na
+
+// ==================================================
+// 9. FVG FILTER
 // ==================================================
 
 isRelevantFvg(int direction, float zoneTop, float zoneBottom) =>
@@ -146,16 +194,16 @@ isRelevantFvg(int direction, float zoneTop, float zoneBottom) =>
     bullishRelevant or bearishRelevant
 
 // ==================================================
-// 8. REMOVE IRRELEVANT FVGs
+// 10. REMOVE IRRELEVANT M15 FVGs
 // ==================================================
 
-if array.size(fvgBoxes) > 0
-    int i = array.size(fvgBoxes) - 1
+if array.size(m15FvgBoxes) > 0
+    int i = array.size(m15FvgBoxes) - 1
 
     while i >= 0
-        float zoneTop = array.get(fvgTops, i)
-        float zoneBottom = array.get(fvgBottoms, i)
-        int direction = array.get(fvgDirections, i)
+        float zoneTop = array.get(m15FvgTops, i)
+        float zoneBottom = array.get(m15FvgBottoms, i)
+        int direction = array.get(m15FvgDirections, i)
 
         bool relevant = isRelevantFvg(
              direction,
@@ -164,17 +212,45 @@ if array.size(fvgBoxes) > 0
         )
 
         if not relevant
-            box.delete(array.get(fvgBoxes, i))
+            box.delete(array.get(m15FvgBoxes, i))
 
-            array.remove(fvgBoxes, i)
-            array.remove(fvgTops, i)
-            array.remove(fvgBottoms, i)
-            array.remove(fvgDirections, i)
+            array.remove(m15FvgBoxes, i)
+            array.remove(m15FvgTops, i)
+            array.remove(m15FvgBottoms, i)
+            array.remove(m15FvgDirections, i)
 
         i -= 1
 
 // ==================================================
-// 9. PROCESS CLOSED M15 CANDLES
+// 11. REMOVE IRRELEVANT M5 FVGs
+// ==================================================
+
+if array.size(m5FvgBoxes) > 0
+    int i = array.size(m5FvgBoxes) - 1
+
+    while i >= 0
+        float zoneTop = array.get(m5FvgTops, i)
+        float zoneBottom = array.get(m5FvgBottoms, i)
+        int direction = array.get(m5FvgDirections, i)
+
+        bool relevant = isRelevantFvg(
+             direction,
+             zoneTop,
+             zoneBottom
+        )
+
+        if not relevant
+            box.delete(array.get(m5FvgBoxes, i))
+
+            array.remove(m5FvgBoxes, i)
+            array.remove(m5FvgTops, i)
+            array.remove(m5FvgBottoms, i)
+            array.remove(m5FvgDirections, i)
+
+        i -= 1
+
+// ==================================================
+// 12. PROCESS CLOSED M15 CANDLES
 // ==================================================
 
 bool newM15Close = not na(m15ClosedTime) and (
@@ -185,16 +261,16 @@ bool newM15Close = not na(m15ClosedTime) and (
 if newM15Close
 
     // ----------------------------------------------
-    // 9.1 INVALIDATE EXISTING FVGs
+    // 12.1 INVALIDATE EXISTING M15 FVGs
     // ----------------------------------------------
 
-    if array.size(fvgBoxes) > 0
-        int i = array.size(fvgBoxes) - 1
+    if array.size(m15FvgBoxes) > 0
+        int i = array.size(m15FvgBoxes) - 1
 
         while i >= 0
-            float zoneTop = array.get(fvgTops, i)
-            float zoneBottom = array.get(fvgBottoms, i)
-            int direction = array.get(fvgDirections, i)
+            float zoneTop = array.get(m15FvgTops, i)
+            float zoneBottom = array.get(m15FvgBottoms, i)
+            int direction = array.get(m15FvgDirections, i)
 
             bool invalidated = (
                  direction == 1 and m15ClosedClose < zoneBottom
@@ -203,87 +279,188 @@ if newM15Close
             )
 
             if invalidated
-                box.delete(array.get(fvgBoxes, i))
+                box.delete(array.get(m15FvgBoxes, i))
 
-                array.remove(fvgBoxes, i)
-                array.remove(fvgTops, i)
-                array.remove(fvgBottoms, i)
-                array.remove(fvgDirections, i)
+                array.remove(m15FvgBoxes, i)
+                array.remove(m15FvgTops, i)
+                array.remove(m15FvgBottoms, i)
+                array.remove(m15FvgDirections, i)
 
             i -= 1
 
     // ----------------------------------------------
-    // 9.2 CREATE RELEVANT BULLISH FVG
+    // 12.2 CREATE RELEVANT BULLISH M15 FVG
     // ----------------------------------------------
 
-    if newBullishFvg and isRelevantFvg(
+    if newBullishM15Fvg and isRelevantFvg(
          1,
-         bullishTop,
-         bullishBottom
+         bullishM15Top,
+         bullishM15Bottom
     )
         box newBox = box.new(
-             left = fvgLeftTime,
-             top = bullishTop,
+             left = m15FvgLeftTime,
+             top = bullishM15Top,
              right = time,
-             bottom = bullishBottom,
+             bottom = bullishM15Bottom,
              xloc = xloc.bar_time,
              extend = extend.right,
              bgcolor = color.new(color.green, 87),
              border_color = color.new(color.green, 35)
         )
 
-        array.push(fvgBoxes, newBox)
-        array.push(fvgTops, bullishTop)
-        array.push(fvgBottoms, bullishBottom)
-        array.push(fvgDirections, 1)
+        array.push(m15FvgBoxes, newBox)
+        array.push(m15FvgTops, bullishM15Top)
+        array.push(m15FvgBottoms, bullishM15Bottom)
+        array.push(m15FvgDirections, 1)
 
     // ----------------------------------------------
-    // 9.3 CREATE RELEVANT BEARISH FVG
+    // 12.3 CREATE RELEVANT BEARISH M15 FVG
     // ----------------------------------------------
 
-    if newBearishFvg and isRelevantFvg(
+    if newBearishM15Fvg and isRelevantFvg(
          -1,
-         bearishTop,
-         bearishBottom
+         bearishM15Top,
+         bearishM15Bottom
     )
         box newBox = box.new(
-             left = fvgLeftTime,
-             top = bearishTop,
+             left = m15FvgLeftTime,
+             top = bearishM15Top,
              right = time,
-             bottom = bearishBottom,
+             bottom = bearishM15Bottom,
              xloc = xloc.bar_time,
              extend = extend.right,
              bgcolor = color.new(color.red, 87),
              border_color = color.new(color.red, 35)
         )
 
-        array.push(fvgBoxes, newBox)
-        array.push(fvgTops, bearishTop)
-        array.push(fvgBottoms, bearishBottom)
-        array.push(fvgDirections, -1)
+        array.push(m15FvgBoxes, newBox)
+        array.push(m15FvgTops, bearishM15Top)
+        array.push(m15FvgBottoms, bearishM15Bottom)
+        array.push(m15FvgDirections, -1)
 
     // ----------------------------------------------
-    // 9.4 LIMIT STORED ZONES
+    // 12.4 LIMIT STORED M15 ZONES
     // ----------------------------------------------
 
-    while array.size(fvgBoxes) > MAX_FVGS
-        box.delete(array.shift(fvgBoxes))
-        array.shift(fvgTops)
-        array.shift(fvgBottoms)
-        array.shift(fvgDirections)
+    while array.size(m15FvgBoxes) > MAX_FVGS
+        box.delete(array.shift(m15FvgBoxes))
+        array.shift(m15FvgTops)
+        array.shift(m15FvgBottoms)
+        array.shift(m15FvgDirections)
 
     lastProcessedM15Time := m15ClosedTime
 
 // ==================================================
-// 10. FVG STATUS
+// 13. PROCESS CLOSED M5 CANDLES
+// ==================================================
+
+bool newM5Close = not na(m5ClosedTime) and (
+     na(lastProcessedM5Time) or
+     m5ClosedTime != lastProcessedM5Time
+)
+
+if newM5Close
+
+    // ----------------------------------------------
+    // 13.1 INVALIDATE EXISTING M5 FVGs
+    // ----------------------------------------------
+
+    if array.size(m5FvgBoxes) > 0
+        int i = array.size(m5FvgBoxes) - 1
+
+        while i >= 0
+            float zoneTop = array.get(m5FvgTops, i)
+            float zoneBottom = array.get(m5FvgBottoms, i)
+            int direction = array.get(m5FvgDirections, i)
+
+            bool invalidated = (
+                 direction == 1 and m5ClosedClose < zoneBottom
+            ) or (
+                 direction == -1 and m5ClosedClose > zoneTop
+            )
+
+            if invalidated
+                box.delete(array.get(m5FvgBoxes, i))
+
+                array.remove(m5FvgBoxes, i)
+                array.remove(m5FvgTops, i)
+                array.remove(m5FvgBottoms, i)
+                array.remove(m5FvgDirections, i)
+
+            i -= 1
+
+    // ----------------------------------------------
+    // 13.2 CREATE RELEVANT BULLISH M5 FVG
+    // ----------------------------------------------
+
+    if newBullishM5Fvg and isRelevantFvg(
+         1,
+         bullishM5Top,
+         bullishM5Bottom
+    )
+        box newBox = box.new(
+             left = m5FvgLeftTime,
+             top = bullishM5Top,
+             right = time,
+             bottom = bullishM5Bottom,
+             xloc = xloc.bar_time,
+             extend = extend.right,
+             bgcolor = color.new(color.aqua, 88),
+             border_color = color.new(color.aqua, 25)
+        )
+
+        array.push(m5FvgBoxes, newBox)
+        array.push(m5FvgTops, bullishM5Top)
+        array.push(m5FvgBottoms, bullishM5Bottom)
+        array.push(m5FvgDirections, 1)
+
+    // ----------------------------------------------
+    // 13.3 CREATE RELEVANT BEARISH M5 FVG
+    // ----------------------------------------------
+
+    if newBearishM5Fvg and isRelevantFvg(
+         -1,
+         bearishM5Top,
+         bearishM5Bottom
+    )
+        box newBox = box.new(
+             left = m5FvgLeftTime,
+             top = bearishM5Top,
+             right = time,
+             bottom = bearishM5Bottom,
+             xloc = xloc.bar_time,
+             extend = extend.right,
+             bgcolor = color.new(color.blue, 88),
+             border_color = color.new(color.blue, 25)
+        )
+
+        array.push(m5FvgBoxes, newBox)
+        array.push(m5FvgTops, bearishM5Top)
+        array.push(m5FvgBottoms, bearishM5Bottom)
+        array.push(m5FvgDirections, -1)
+
+    // ----------------------------------------------
+    // 13.4 LIMIT STORED M5 ZONES
+    // ----------------------------------------------
+
+    while array.size(m5FvgBoxes) > MAX_FVGS
+        box.delete(array.shift(m5FvgBoxes))
+        array.shift(m5FvgTops)
+        array.shift(m5FvgBottoms)
+        array.shift(m5FvgDirections)
+
+    lastProcessedM5Time := m5ClosedTime
+
+// ==================================================
+// 14. FVG STATUS
 // ==================================================
 
 bool hasBullishM15Fvg = false
 bool hasBearishM15Fvg = false
 
-if array.size(fvgDirections) > 0
-    for i = 0 to array.size(fvgDirections) - 1
-        int direction = array.get(fvgDirections, i)
+if array.size(m15FvgDirections) > 0
+    for i = 0 to array.size(m15FvgDirections) - 1
+        int direction = array.get(m15FvgDirections, i)
 
         if direction == 1
             hasBullishM15Fvg := true
@@ -291,16 +468,35 @@ if array.size(fvgDirections) > 0
         if direction == -1
             hasBearishM15Fvg := true
 
+bool hasBullishM5Fvg = false
+bool hasBearishM5Fvg = false
+
+if array.size(m5FvgDirections) > 0
+    for i = 0 to array.size(m5FvgDirections) - 1
+        int direction = array.get(m5FvgDirections, i)
+
+        if direction == 1
+            hasBullishM5Fvg := true
+
+        if direction == -1
+            hasBearishM5Fvg := true
+
 bool m15FvgValid = (
      h1Trend == 1 and hasBullishM15Fvg
 ) or (
      h1Trend == -1 and hasBearishM15Fvg
 )
 
-bool contextAuthorized = trendAlignment and m15FvgValid
+bool m5FvgValid = (
+     h1Trend == 1 and hasBullishM5Fvg
+) or (
+     h1Trend == -1 and hasBearishM5Fvg
+)
+
+bool fvgSetsAvailable = m15FvgValid and m5FvgValid
 
 // ==================================================
-// 11. HUD HELPERS
+// 15. HUD HELPERS
 // ==================================================
 
 getTrendText(int direction) =>
@@ -319,13 +515,13 @@ getChecklistColor(bool completed) =>
 
 
 // ==================================================
-// 12. HUD RENDERER
+// 16. HUD RENDERER
 // ==================================================
 
 var table trendHud = table.new(
      position.top_right,
      2,
-     7,
+     8,
      border_width = 1,
      frame_color = color.new(color.gray, 50)
 )
@@ -388,12 +584,22 @@ if barstate.islast
          text_color = color.white,
          bgcolor = h1Trend == 0 ? color.gray : getChecklistColor(m15FvgValid))
 
-    // AUTHORIZATION
-    table.cell(trendHud, 0, 6, "CONTEXT VALIDATION",
+    // M5 FVG
+    table.cell(trendHud, 0, 6, "M5 FVG",
          text_color = color.white,
          bgcolor = color.new(color.black, 20))
 
     table.cell(trendHud, 1, 6,
-         contextAuthorized ? "READY" : "WAITING",
+         h1Trend == 0 ? "WAIT H1" : getChecklistText(m5FvgValid),
          text_color = color.white,
-         bgcolor = contextAuthorized ? color.new(color.green, 15) : color.new(color.red, 15))
+         bgcolor = h1Trend == 0 ? color.gray : getChecklistColor(m5FvgValid))
+
+    // CONTEXT VALIDATION
+    table.cell(trendHud, 0, 7, "M15 + M5 FVGs",
+         text_color = color.white,
+         bgcolor = color.new(color.black, 20))
+
+    table.cell(trendHud, 1, 7,
+         fvgSetsAvailable ? "BOTH AVAILABLE" : "WAITING",
+         text_color = color.white,
+         bgcolor = fvgSetsAvailable ? color.new(color.green, 15) : color.new(color.red, 15))
