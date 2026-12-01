@@ -19,16 +19,58 @@ type SetupState
 const int EMA_FAST_LENGTH = 20
 const int EMA_SLOW_LENGTH = 50
 
-const string TF_H1 = "60"
-const string TF_M15 = "15"
-const string TF_M5 = "5"
+// ---- Timeframe presets -------------------------------------------------
+// Each preset defines three roles:
+//   DIR  = trend direction (also drives FVG relevance through its EMA filter)
+//   FVG  = first FVG tier (confluence zones)
+//   EXEC = second FVG tier + execution (the chart must be on this timeframe)
+//
+// NOTE: internal variable names keep their legacy role names:
+//   "h1..."  = DIR timeframe,  "m15..." = FVG timeframe,  "m5..." = EXEC timeframe.
+string TF_PRESET = input.string(
+     "Day Trading",
+     "Timeframe Preset",
+     options = ["Day Trading", "Swing", "Position", "Macro", "Macro Cycle"],
+     group = "Timeframes",
+     tooltip = "Day Trading:  1H direction / 15m FVG / 5m execution\nSwing:  4H direction / 1H FVG / 15m execution\nPosition:  1D direction / 4H FVG / 1H execution\nMacro:  1W direction / 1D FVG / 4H execution\nMacro Cycle:  1M direction / 1W FVG / 1D execution\n\nPut the chart on the EXECUTION timeframe of the selected preset."
+)
+
+string TF_DIR = TF_PRESET == "Day Trading" ? "60" :
+     TF_PRESET == "Swing" ? "240" :
+     TF_PRESET == "Position" ? "D" :
+     TF_PRESET == "Macro" ? "W" : "M"
+
+string TF_FVG = TF_PRESET == "Day Trading" ? "15" :
+     TF_PRESET == "Swing" ? "60" :
+     TF_PRESET == "Position" ? "240" :
+     TF_PRESET == "Macro" ? "D" : "W"
+
+string TF_EXEC = TF_PRESET == "Day Trading" ? "5" :
+     TF_PRESET == "Swing" ? "15" :
+     TF_PRESET == "Position" ? "60" :
+     TF_PRESET == "Macro" ? "240" : "D"
+
+// Human readable timeframe names for the HUD and zone labels.
+tfLabel(string tf) =>
+    tf == "1" ? "1m" : tf == "5" ? "5m" : tf == "15" ? "15m" : tf == "60" ? "1H" :
+         tf == "240" ? "4H" : tf == "D" ? "1D" : tf == "W" ? "1W" : tf == "M" ? "1Mo" : tf
 
 // Keep the most recent 20 zones per timeframe to bound pair comparisons.
 const int MAX_FVGS = 20
 
+// ---- Performance ----
+int LOOKBACK_BARS = input.int(
+     5000,
+     "History Bars To Analyze",
+     minval = 300,
+     maxval = 50000,
+     group = "Performance",
+     tooltip = "FVG zones, confluences and signals are only calculated on the last N chart bars. Lower it if TradingView reports that the script exceeds the time limit."
+)
+
 int H1_FVG_FILTER_EMA = input.int(
      50,
-     "H1 FVG Filter EMA",
+     "Direction TF FVG Filter EMA",
      options = [20, 50]
 )
 
@@ -37,13 +79,13 @@ int POSITION_EXTENSION = input.int(20, "Position Drawing Length (bars)", minval 
 int MAX_POSITION_DRAWINGS = input.int(10, "Keep Last N Positions", minval = 1, maxval = 30)
 
 // FVG style
-color FVG_M15_BULL = input.color(#10B981, "M15 Bullish", group = "FVG Style")
-color FVG_M15_BEAR = input.color(#F43F5E, "M15 Bearish", group = "FVG Style")
-color FVG_M5_BULL = input.color(#38BDF8, "M5 Bullish", group = "FVG Style")
-color FVG_M5_BEAR = input.color(#C084FC, "M5 Bearish", group = "FVG Style")
+color FVG_M15_BULL = input.color(#10B981, "FVG TF Bullish", group = "FVG Style")
+color FVG_M15_BEAR = input.color(#F43F5E, "FVG TF Bearish", group = "FVG Style")
+color FVG_M5_BULL = input.color(#38BDF8, "Exec TF Bullish", group = "FVG Style")
+color FVG_M5_BEAR = input.color(#C084FC, "Exec TF Bearish", group = "FVG Style")
 int FVG_FILL_TRANSP = input.int(88, "Fill Transparency", minval = 60, maxval = 98, group = "FVG Style")
 int FVG_BORDER_TRANSP = input.int(40, "Border Transparency", minval = 0, maxval = 95, group = "FVG Style")
-bool FVG_SHOW_LABELS = input.bool(true, "Show Zone Labels (M15 ▲ / M5 ▼)", group = "FVG Style")
+bool FVG_SHOW_LABELS = input.bool(true, "Show Zone Labels", group = "FVG Style")
 
 // Position style
 color POS_PROFIT_COLOR = input.color(#10B981, "Profit Color", group = "Position Style")
@@ -83,14 +125,14 @@ plot(ema50, title = "EMA 50", color = color.orange, linewidth = 1)
 // These values can change intrabar in realtime and may repaint after reload.
 int h1Trend = request.security(
      syminfo.tickerid,
-     TF_H1,
+     TF_DIR,
      getTrend(),
      lookahead = barmerge.lookahead_off
 )
 
 int m15Trend = request.security(
      syminfo.tickerid,
-     TF_M15,
+     TF_FVG,
      getTrend(),
      lookahead = barmerge.lookahead_off
 )
@@ -98,26 +140,12 @@ int m15Trend = request.security(
 // Confirmed H1 context remains separate and controls FVG relevance.
 [h1FvgTrend, h1FilterEma] = request.security(
      syminfo.tickerid,
-     TF_H1,
+     TF_DIR,
      [
          getTrend()[1],
          ta.ema(close, H1_FVG_FILTER_EMA)[1]
      ],
      lookahead = barmerge.lookahead_on
-)
-
-// M5 trend remains confirmed on candle close.
-int m5Trend = request.security(
-     syminfo.tickerid,
-     TF_M5,
-     getTrend()[1],
-     lookahead = barmerge.lookahead_on
-)
-
-bool trendAlignment = (
-     h1Trend != 0 and
-     h1Trend == m15Trend and
-     h1Trend == m5Trend
 )
 
 // ==================================================
@@ -152,7 +180,7 @@ getM15FvgData() =>
      bearishM15Bottom
 ] = request.security(
      syminfo.tickerid,
-     TF_M15,
+     TF_FVG,
      getM15FvgData(),
      lookahead = barmerge.lookahead_on
 )
@@ -164,6 +192,7 @@ getM15FvgData() =>
 getM5FvgData() =>
     bool bullishFvg = low > high[2]
     bool bearishFvg = high < low[2]
+    int trendNow = getTrend()
 
     [
          time[1],
@@ -174,9 +203,11 @@ getM5FvgData() =>
          high[3],
          bearishFvg[1],
          low[3],
-         high[1]
+         high[1],
+         trendNow[1]
     ]
 
+// One request for the execution timeframe: FVG data + confirmed trend.
 [
      m5ClosedTime,
      m5ClosedClose,
@@ -186,35 +217,44 @@ getM5FvgData() =>
      bullishM5Bottom,
      newBearishM5Fvg,
      bearishM5Top,
-     bearishM5Bottom
+     bearishM5Bottom,
+     m5Trend
 ] = request.security(
      syminfo.tickerid,
-     TF_M5,
+     TF_EXEC,
      getM5FvgData(),
      lookahead = barmerge.lookahead_on
 )
 
-// ==================================================
-// 7. M15 FVG STORAGE
-// ==================================================
+bool trendAlignment = (
+     h1Trend != 0 and
+     h1Trend == m15Trend and
+     h1Trend == m5Trend
+)
 
-var array<box> m15FvgBoxes = array.new<box>()
+// ==================================================
+// 7-8. FVG STORAGE (DATA ONLY)
+// ==================================================
+// Zones are stored as plain data. Boxes are drawn once, on the last bar,
+// so no drawing objects are created/deleted during the historical pass.
+
+// Only the last LOOKBACK_BARS chart bars are analyzed.
+bool inWindow = bar_index >= last_bar_index - LOOKBACK_BARS
+
+var array<int> m15FvgLefts = array.new<int>()
 var array<float> m15FvgTops = array.new<float>()
 var array<float> m15FvgBottoms = array.new<float>()
 var array<int> m15FvgDirections = array.new<int>()
 
-var int lastProcessedM15Time = na
-
-// ==================================================
-// 8. M5 FVG STORAGE
-// ==================================================
-
-var array<box> m5FvgBoxes = array.new<box>()
+var array<int> m5FvgLefts = array.new<int>()
 var array<float> m5FvgTops = array.new<float>()
 var array<float> m5FvgBottoms = array.new<float>()
 var array<int> m5FvgDirections = array.new<int>()
 
+var int lastProcessedM15Time = na
 var int lastProcessedM5Time = na
+
+var array<box> fvgDrawnBoxes = array.new<box>()
 
 // These flags mark actual changes to stored FVG sets on the current bar.
 bool m15FvgSetChanged = false
@@ -243,7 +283,7 @@ isRelevantFvg(int direction, float zoneTop, float zoneBottom) =>
     bullishRelevant or bearishRelevant
 
 // Palette by timeframe and direction (editable in "FVG Style").
-// M15: emerald / rose  |  M5: sky / violet.
+// FVG TF (isM15 = true): emerald / rose  |  Exec TF: sky / violet.
 getFvgColor(bool isM15, int direction) =>
     isM15 ? (direction == 1 ? FVG_M15_BULL : FVG_M15_BEAR) : (direction == 1 ? FVG_M5_BULL : FVG_M5_BEAR)
 
@@ -257,10 +297,10 @@ getFvgText(bool isM15, int direction, bool relevant) =>
     color.new(getFvgColor(isM15, direction), relevant ? 10 : 100)
 
 getFvgLabel(bool isM15, int direction) =>
-    FVG_SHOW_LABELS ? (isM15 ? "M15 " : "M5 ") + (direction == 1 ? "▲" : "▼") : ""
+    FVG_SHOW_LABELS ? (isM15 ? tfLabel(TF_FVG) : tfLabel(TF_EXEC)) + " " + (direction == 1 ? "▲" : "▼") : ""
 
 // ==================================================
-// 10-11. UPDATE FVG VISIBILITY ONLY WHEN CONTEXT CHANGES
+// 10-11. CONTEXT CHANGE DETECTION
 // ==================================================
 
 var int lastVisibilityTrend = na
@@ -273,32 +313,6 @@ bool fvgVisibilityChanged = (
 )
 
 if fvgVisibilityChanged
-    if array.size(m15FvgBoxes) > 0
-        for i = 0 to array.size(m15FvgBoxes) - 1
-            float zoneTop = array.get(m15FvgTops, i)
-            float zoneBottom = array.get(m15FvgBottoms, i)
-            int direction = array.get(m15FvgDirections, i)
-            box currentBox = array.get(m15FvgBoxes, i)
-
-            bool relevant = isRelevantFvg(direction, zoneTop, zoneBottom)
-
-            box.set_bgcolor(currentBox, getFvgFill(true, direction, relevant))
-            box.set_border_color(currentBox, getFvgBorder(true, direction, relevant))
-            box.set_text_color(currentBox, getFvgText(true, direction, relevant))
-
-    if array.size(m5FvgBoxes) > 0
-        for i = 0 to array.size(m5FvgBoxes) - 1
-            float zoneTop = array.get(m5FvgTops, i)
-            float zoneBottom = array.get(m5FvgBottoms, i)
-            int direction = array.get(m5FvgDirections, i)
-            box currentBox = array.get(m5FvgBoxes, i)
-
-            bool relevant = isRelevantFvg(direction, zoneTop, zoneBottom)
-
-            box.set_bgcolor(currentBox, getFvgFill(false, direction, relevant))
-            box.set_border_color(currentBox, getFvgBorder(false, direction, relevant))
-            box.set_text_color(currentBox, getFvgText(false, direction, relevant))
-
     lastVisibilityTrend := h1FvgTrend
     lastVisibilityFilterEma := h1FilterEma
 
@@ -306,19 +320,16 @@ if fvgVisibilityChanged
 // 12. PROCESS CLOSED M15 CANDLES
 // ==================================================
 
-bool newM15Close = not na(m15ClosedTime) and (
+bool newM15Close = inWindow and not na(m15ClosedTime) and (
      na(lastProcessedM15Time) or
      m15ClosedTime != lastProcessedM15Time
 )
 
 if newM15Close
 
-    // ----------------------------------------------
     // 12.1 INVALIDATE EXISTING M15 FVGs
-    // ----------------------------------------------
-
-    if array.size(m15FvgBoxes) > 0
-        int i = array.size(m15FvgBoxes) - 1
+    if array.size(m15FvgTops) > 0
+        int i = array.size(m15FvgTops) - 1
 
         while i >= 0
             float zoneTop = array.get(m15FvgTops, i)
@@ -333,79 +344,32 @@ if newM15Close
 
             if invalidated
                 m15FvgSetChanged := true
-                box.delete(array.get(m15FvgBoxes, i))
-
-                array.remove(m15FvgBoxes, i)
+                array.remove(m15FvgLefts, i)
                 array.remove(m15FvgTops, i)
                 array.remove(m15FvgBottoms, i)
                 array.remove(m15FvgDirections, i)
 
             i -= 1
 
-    // ----------------------------------------------
-    // 12.2 CREATE RELEVANT BULLISH M15 FVG
-    // ----------------------------------------------
-
+    // 12.2 STORE BULLISH M15 FVG
     if newBullishM15Fvg
-        box newBox = box.new(
-             left = m15FvgLeftTime,
-             top = bullishM15Top,
-             right = time,
-             bottom = bullishM15Bottom,
-             xloc = xloc.bar_time,
-             extend = extend.right,
-             bgcolor = getFvgFill(true, 1, isRelevantFvg(1, bullishM15Top, bullishM15Bottom)),
-             border_color = getFvgBorder(true, 1, isRelevantFvg(1, bullishM15Top, bullishM15Bottom)),
-             border_width = 2,
-             border_style = line.style_solid,
-             text = getFvgLabel(true, 1),
-             text_size = size.tiny,
-             text_color = getFvgText(true, 1, isRelevantFvg(1, bullishM15Top, bullishM15Bottom)),
-             text_halign = text.align_center,
-             text_valign = text.align_center
-        )
-
-        array.push(m15FvgBoxes, newBox)
+        array.push(m15FvgLefts, m15FvgLeftTime)
         array.push(m15FvgTops, bullishM15Top)
         array.push(m15FvgBottoms, bullishM15Bottom)
         array.push(m15FvgDirections, 1)
         m15FvgSetChanged := true
 
-    // ----------------------------------------------
-    // 12.3 CREATE RELEVANT BEARISH M15 FVG
-    // ----------------------------------------------
-
+    // 12.3 STORE BEARISH M15 FVG
     if newBearishM15Fvg
-        box newBox = box.new(
-             left = m15FvgLeftTime,
-             top = bearishM15Top,
-             right = time,
-             bottom = bearishM15Bottom,
-             xloc = xloc.bar_time,
-             extend = extend.right,
-             bgcolor = getFvgFill(true, -1, isRelevantFvg(-1, bearishM15Top, bearishM15Bottom)),
-             border_color = getFvgBorder(true, -1, isRelevantFvg(-1, bearishM15Top, bearishM15Bottom)),
-             border_width = 2,
-             border_style = line.style_solid,
-             text = getFvgLabel(true, -1),
-             text_size = size.tiny,
-             text_color = getFvgText(true, -1, isRelevantFvg(-1, bearishM15Top, bearishM15Bottom)),
-             text_halign = text.align_center,
-             text_valign = text.align_center
-        )
-
-        array.push(m15FvgBoxes, newBox)
+        array.push(m15FvgLefts, m15FvgLeftTime)
         array.push(m15FvgTops, bearishM15Top)
         array.push(m15FvgBottoms, bearishM15Bottom)
         array.push(m15FvgDirections, -1)
         m15FvgSetChanged := true
 
-    // ----------------------------------------------
     // 12.4 LIMIT STORED M15 ZONES
-    // ----------------------------------------------
-
-    while array.size(m15FvgBoxes) > MAX_FVGS
-        box.delete(array.shift(m15FvgBoxes))
+    while array.size(m15FvgTops) > MAX_FVGS
+        array.shift(m15FvgLefts)
         array.shift(m15FvgTops)
         array.shift(m15FvgBottoms)
         array.shift(m15FvgDirections)
@@ -416,19 +380,16 @@ if newM15Close
 // 13. PROCESS CLOSED M5 CANDLES
 // ==================================================
 
-bool newM5Close = not na(m5ClosedTime) and (
+bool newM5Close = inWindow and not na(m5ClosedTime) and (
      na(lastProcessedM5Time) or
      m5ClosedTime != lastProcessedM5Time
 )
 
 if newM5Close
 
-    // ----------------------------------------------
     // 13.1 INVALIDATE EXISTING M5 FVGs
-    // ----------------------------------------------
-
-    if array.size(m5FvgBoxes) > 0
-        int i = array.size(m5FvgBoxes) - 1
+    if array.size(m5FvgTops) > 0
+        int i = array.size(m5FvgTops) - 1
 
         while i >= 0
             float zoneTop = array.get(m5FvgTops, i)
@@ -443,79 +404,32 @@ if newM5Close
 
             if invalidated
                 m5FvgSetChanged := true
-                box.delete(array.get(m5FvgBoxes, i))
-
-                array.remove(m5FvgBoxes, i)
+                array.remove(m5FvgLefts, i)
                 array.remove(m5FvgTops, i)
                 array.remove(m5FvgBottoms, i)
                 array.remove(m5FvgDirections, i)
 
             i -= 1
 
-    // ----------------------------------------------
-    // 13.2 CREATE RELEVANT BULLISH M5 FVG
-    // ----------------------------------------------
-
+    // 13.2 STORE BULLISH M5 FVG
     if newBullishM5Fvg
-        box newBox = box.new(
-             left = m5FvgLeftTime,
-             top = bullishM5Top,
-             right = time,
-             bottom = bullishM5Bottom,
-             xloc = xloc.bar_time,
-             extend = extend.right,
-             bgcolor = getFvgFill(false, 1, isRelevantFvg(1, bullishM5Top, bullishM5Bottom)),
-             border_color = getFvgBorder(false, 1, isRelevantFvg(1, bullishM5Top, bullishM5Bottom)),
-             border_width = 1,
-             border_style = line.style_dashed,
-             text = getFvgLabel(false, 1),
-             text_size = size.tiny,
-             text_color = getFvgText(false, 1, isRelevantFvg(1, bullishM5Top, bullishM5Bottom)),
-             text_halign = text.align_center,
-             text_valign = text.align_center
-        )
-
-        array.push(m5FvgBoxes, newBox)
+        array.push(m5FvgLefts, m5FvgLeftTime)
         array.push(m5FvgTops, bullishM5Top)
         array.push(m5FvgBottoms, bullishM5Bottom)
         array.push(m5FvgDirections, 1)
         m5FvgSetChanged := true
 
-    // ----------------------------------------------
-    // 13.3 CREATE RELEVANT BEARISH M5 FVG
-    // ----------------------------------------------
-
+    // 13.3 STORE BEARISH M5 FVG
     if newBearishM5Fvg
-        box newBox = box.new(
-             left = m5FvgLeftTime,
-             top = bearishM5Top,
-             right = time,
-             bottom = bearishM5Bottom,
-             xloc = xloc.bar_time,
-             extend = extend.right,
-             bgcolor = getFvgFill(false, -1, isRelevantFvg(-1, bearishM5Top, bearishM5Bottom)),
-             border_color = getFvgBorder(false, -1, isRelevantFvg(-1, bearishM5Top, bearishM5Bottom)),
-             border_width = 1,
-             border_style = line.style_dashed,
-             text = getFvgLabel(false, -1),
-             text_size = size.tiny,
-             text_color = getFvgText(false, -1, isRelevantFvg(-1, bearishM5Top, bearishM5Bottom)),
-             text_halign = text.align_center,
-             text_valign = text.align_center
-        )
-
-        array.push(m5FvgBoxes, newBox)
+        array.push(m5FvgLefts, m5FvgLeftTime)
         array.push(m5FvgTops, bearishM5Top)
         array.push(m5FvgBottoms, bearishM5Bottom)
         array.push(m5FvgDirections, -1)
         m5FvgSetChanged := true
 
-    // ----------------------------------------------
     // 13.4 LIMIT STORED M5 ZONES
-    // ----------------------------------------------
-
-    while array.size(m5FvgBoxes) > MAX_FVGS
-        box.delete(array.shift(m5FvgBoxes))
+    while array.size(m5FvgTops) > MAX_FVGS
+        array.shift(m5FvgLefts)
         array.shift(m5FvgTops)
         array.shift(m5FvgBottoms)
         array.shift(m5FvgDirections)
@@ -523,97 +437,140 @@ if newM5Close
     lastProcessedM5Time := m5ClosedTime
 
 // ==================================================
+// 13.5 DRAW FVG BOXES (LAST BAR ONLY, RELEVANT ZONES ONLY)
+// ==================================================
+
+drawFvgBox(bool isM15, int leftTime, int direction, float zoneTop, float zoneBottom) =>
+    bool relevant = isRelevantFvg(direction, zoneTop, zoneBottom)
+    if relevant
+        array.push(fvgDrawnBoxes, box.new(
+             left = leftTime,
+             top = zoneTop,
+             right = time,
+             bottom = zoneBottom,
+             xloc = xloc.bar_time,
+             extend = extend.right,
+             bgcolor = getFvgFill(isM15, direction, true),
+             border_color = getFvgBorder(isM15, direction, true),
+             border_width = isM15 ? 2 : 1,
+             border_style = isM15 ? line.style_solid : line.style_dashed,
+             text = getFvgLabel(isM15, direction),
+             text_size = size.tiny,
+             text_color = getFvgText(isM15, direction, true),
+             text_halign = text.align_center,
+             text_valign = text.align_center))
+    relevant
+
+if barstate.islast
+    if array.size(fvgDrawnBoxes) > 0
+        for i = 0 to array.size(fvgDrawnBoxes) - 1
+            box.delete(array.get(fvgDrawnBoxes, i))
+        array.clear(fvgDrawnBoxes)
+
+    if array.size(m15FvgTops) > 0
+        for i = 0 to array.size(m15FvgTops) - 1
+            drawFvgBox(true, array.get(m15FvgLefts, i), array.get(m15FvgDirections, i), array.get(m15FvgTops, i), array.get(m15FvgBottoms, i))
+
+    if array.size(m5FvgTops) > 0
+        for i = 0 to array.size(m5FvgTops) - 1
+            drawFvgBox(false, array.get(m5FvgLefts, i), array.get(m5FvgDirections, i), array.get(m5FvgTops, i), array.get(m5FvgBottoms, i))
+
+// ==================================================
 // 14-16. CACHED CONFLUENCE + ENTRY ENGINE
 // ==================================================
 
+// States are looked up by key only when the cache is rebuilt.
+// Per-bar evaluation reads them straight from an array (no map/string work).
 var map<string, SetupState> setupStates = map.new<string, SetupState>()
 
-// Cache only valid, relevant M15/M5 overlaps. Rebuild this cache only when
-// an FVG is created/invalidated or the confirmed H1 filter context changes.
-var array<int> confluenceLefts = array.new<int>()
 var array<float> confluenceTops = array.new<float>()
 var array<float> confluenceBottoms = array.new<float>()
 var array<int> confluenceDirections = array.new<int>()
-var array<string> confluenceKeys = array.new<string>()
+var array<SetupState> confluenceStates = array.new<SetupState>()
 
 var bool hasBullishM15Fvg = false
 var bool hasBearishM15Fvg = false
 var bool hasBullishM5Fvg = false
 var bool hasBearishM5Fvg = false
 
-bool rebuildConfluenceCache = (
+bool rebuildConfluenceCache = inWindow and (
      m15FvgSetChanged or
      m5FvgSetChanged or
      fvgVisibilityChanged
 )
 
 if rebuildConfluenceCache
-    array.clear(confluenceLefts)
     array.clear(confluenceTops)
     array.clear(confluenceBottoms)
     array.clear(confluenceDirections)
-    array.clear(confluenceKeys)
+    array.clear(confluenceStates)
 
     hasBullishM15Fvg := false
     hasBearishM15Fvg := false
     hasBullishM5Fvg := false
     hasBearishM5Fvg := false
 
-    // Determine relevant M15 zones and their possible M5 matches.
-    if h1FvgTrend != 0 and array.size(m15FvgBoxes) > 0
-        for i = 0 to array.size(m15FvgBoxes) - 1
-            int direction15 = array.get(m15FvgDirections, i)
-            float top15 = array.get(m15FvgTops, i)
-            float bottom15 = array.get(m15FvgBottoms, i)
-            bool relevant15 = isRelevantFvg(direction15, top15, bottom15)
+    map<string, bool> activeKeys = map.new<string, bool>()
 
-            if relevant15
-                if direction15 == 1
-                    hasBullishM15Fvg := true
-                else
-                    hasBearishM15Fvg := true
+    if h1FvgTrend != 0
+        // Relevant M5 zones are computed once, not once per M15 zone.
+        array<int> relevant5 = array.new<int>()
+        if array.size(m5FvgTops) > 0
+            for j = 0 to array.size(m5FvgTops) - 1
+                int direction5 = array.get(m5FvgDirections, j)
+                if isRelevantFvg(direction5, array.get(m5FvgTops, j), array.get(m5FvgBottoms, j))
+                    array.push(relevant5, j)
+                    if direction5 == 1
+                        hasBullishM5Fvg := true
+                    else
+                        hasBearishM5Fvg := true
 
-                int left15 = box.get_left(array.get(m15FvgBoxes, i))
+        if array.size(m15FvgTops) > 0
+            for i = 0 to array.size(m15FvgTops) - 1
+                int direction15 = array.get(m15FvgDirections, i)
+                float top15 = array.get(m15FvgTops, i)
+                float bottom15 = array.get(m15FvgBottoms, i)
 
-                if array.size(m5FvgBoxes) > 0
-                    for j = 0 to array.size(m5FvgBoxes) - 1
-                        int direction5 = array.get(m5FvgDirections, j)
-                        float top5 = array.get(m5FvgTops, j)
-                        float bottom5 = array.get(m5FvgBottoms, j)
-                        bool relevant5 = isRelevantFvg(direction5, top5, bottom5)
+                if isRelevantFvg(direction15, top15, bottom15)
+                    if direction15 == 1
+                        hasBullishM15Fvg := true
+                    else
+                        hasBearishM15Fvg := true
 
-                        if relevant5
-                            if direction5 == 1
-                                hasBullishM5Fvg := true
-                            else
-                                hasBearishM5Fvg := true
+                    int left15 = array.get(m15FvgLefts, i)
 
-                            if direction15 == direction5
-                                float overlapTop = math.min(top15, top5)
-                                float overlapBottom = math.max(bottom15, bottom5)
+                    if array.size(relevant5) > 0
+                        for r = 0 to array.size(relevant5) - 1
+                            int j = array.get(relevant5, r)
+
+                            if array.get(m5FvgDirections, j) == direction15
+                                float overlapTop = math.min(top15, array.get(m5FvgTops, j))
+                                float overlapBottom = math.max(bottom15, array.get(m5FvgBottoms, j))
 
                                 if overlapTop > overlapBottom
-                                    int left5 = box.get_left(array.get(m5FvgBoxes, j))
-                                    int overlapLeft = math.max(left15, left5)
+                                    int left5 = array.get(m5FvgLefts, j)
                                     string setupKey = str.tostring(left15) + ":" + str.tostring(left5)
 
-                                    array.push(confluenceLefts, overlapLeft)
+                                    SetupState setup = na
+                                    if map.contains(setupStates, setupKey)
+                                        setup := map.get(setupStates, setupKey)
+                                    else
+                                        setup := SetupState.new(false, na, false, bar_index, na)
+                                        map.put(setupStates, setupKey, setup)
+
+                                    map.put(activeKeys, setupKey, true)
                                     array.push(confluenceTops, overlapTop)
                                     array.push(confluenceBottoms, overlapBottom)
                                     array.push(confluenceDirections, direction15)
-                                    array.push(confluenceKeys, setupKey)
+                                    array.push(confluenceStates, setup)
 
-    // M5 FVG availability must also be detected when no relevant M15 zone exists.
-    if h1FvgTrend != 0 and array.size(m5FvgBoxes) > 0
-        for j = 0 to array.size(m5FvgBoxes) - 1
-            int direction5 = array.get(m5FvgDirections, j)
-            float top5 = array.get(m5FvgTops, j)
-            float bottom5 = array.get(m5FvgBottoms, j)
-            if isRelevantFvg(direction5, top5, bottom5)
-                if direction5 == 1
-                    hasBullishM5Fvg := true
-                else
-                    hasBearishM5Fvg := true
+    // Drop states of pairs that no longer overlap.
+    array<string> storedKeys = map.keys(setupStates)
+    if array.size(storedKeys) > 0
+        for k = 0 to array.size(storedKeys) - 1
+            string storedKey = array.get(storedKeys, k)
+            if not map.contains(activeKeys, storedKey)
+                map.remove(setupStates, storedKey)
 
 bool m15FvgValid = (
      h1FvgTrend == 1 and hasBullishM15Fvg
@@ -629,31 +586,26 @@ bool m5FvgValid = (
 
 bool fvgSetsAvailable = m15FvgValid and m5FvgValid
 
-int overlapCount = array.size(confluenceKeys)
+int overlapCount = array.size(confluenceStates)
 bool bullishEntrySignal = false
 bool bearishEntrySignal = false
 float bullishEntryStop = na
 float bearishEntryStop = na
 bool hasTouchedSetup = false
 bool hasTriggeredSetup = false
-bool isM5Chart = timeframe.period == TF_M5
+bool isExecChart = timeframe.in_seconds(timeframe.period) == timeframe.in_seconds(TF_EXEC)
 
-// Evaluate only cached overlaps on each chart bar. The expensive M15 x M5
-// search above is not repeated unless the underlying FVG sets/context change.
+// Confirmation conditions do not depend on the zone: compute them once per bar.
+bool bullishBase = close > high[1] and close > ema20 and close > ema50 and ema20 > ema50
+bool bearishBase = close < low[1] and close < ema20 and close < ema50 and ema20 < ema50
+bool canConfirmBase = barstate.isconfirmed and isExecChart and h1Trend == m15Trend
+
 if overlapCount > 0
     for k = 0 to overlapCount - 1
+        SetupState setup = array.get(confluenceStates, k)
         int direction15 = array.get(confluenceDirections, k)
         float overlapTop = array.get(confluenceTops, k)
         float overlapBottom = array.get(confluenceBottoms, k)
-        string setupKey = array.get(confluenceKeys, k)
-
-        SetupState setup = na
-        if map.contains(setupStates, setupKey)
-            setup := map.get(setupStates, setupKey)
-        else
-            setup := SetupState.new(false, na, false, bar_index, na)
-
-        setup.lastSeenBar := bar_index
 
         bool zoneTouchedNow = high >= overlapBottom and low <= overlapTop
         if zoneTouchedNow and not setup.touched
@@ -663,39 +615,20 @@ if overlapCount > 0
         else if setup.touched and not setup.triggered
             setup.extremePrice := direction15 == 1 ? math.min(setup.extremePrice, low) : math.max(setup.extremePrice, high)
 
-        bool bullishConfirmation = (
-             direction15 == 1 and
-             close > high[1] and
-             close > ema20 and
-             close > ema50 and
-             ema20 > ema50
-        )
-
-        bool bearishConfirmation = (
-             direction15 == -1 and
-             close < low[1] and
-             close < ema20 and
-             close < ema50 and
-             ema20 < ema50
-        )
-
         bool canConfirm = (
+             canConfirmBase and
              setup.touched and
              not setup.triggered and
-             not na(setup.touchBar) and
              bar_index > setup.touchBar and
-             barstate.isconfirmed and
-             isM5Chart and
-             h1Trend == m15Trend and
              h1Trend == direction15
         )
 
-        if canConfirm and bullishConfirmation
+        if canConfirm and direction15 == 1 and bullishBase
             bullishEntrySignal := true
             bullishEntryStop := na(bullishEntryStop) ? setup.extremePrice : math.min(bullishEntryStop, setup.extremePrice)
             setup.triggered := true
 
-        if canConfirm and bearishConfirmation
+        if canConfirm and direction15 == -1 and bearishBase
             bearishEntrySignal := true
             bearishEntryStop := na(bearishEntryStop) ? setup.extremePrice : math.max(bearishEntryStop, setup.extremePrice)
             setup.triggered := true
@@ -706,21 +639,8 @@ if overlapCount > 0
         if setup.triggered
             hasTriggeredSetup := true
 
-        map.put(setupStates, setupKey, setup)
-
-// Remove states for pairs that no longer have a valid overlap.
-// Cleanup remains periodic to avoid an unnecessary map scan on every bar.
-if bar_index % 15 == 0
-    array<string> setupKeys = map.keys(setupStates)
-    if array.size(setupKeys) > 0
-        for k = 0 to array.size(setupKeys) - 1
-            string setupKey = array.get(setupKeys, k)
-            SetupState setup = map.get(setupStates, setupKey)
-            if setup.lastSeenBar < bar_index - 1
-                map.remove(setupStates, setupKey)
-
-// Confluence zones are not drawn. The overlapping M15/M5 FVG colors
-// provide the visual emphasis; cached overlap data remains active for entries.
+// Confluence zones are not drawn. The overlapping FVG colors provide the
+// visual emphasis; cached overlap data remains active for entries.
 
 bool fvgOverlapAvailable = overlapCount > 0
 
@@ -743,7 +663,7 @@ var array<box> positionBoxes = array.new<box>()
 var array<line> positionLines = array.new<line>()
 var array<label> positionLabels = array.new<label>()
 
-if SHOW_POSITION_TOOL and isM5Chart and barstate.isconfirmed
+if SHOW_POSITION_TOOL and isExecChart and barstate.isconfirmed
     if bullishEntrySignal
         float entryPrice = close
         float stopPrice = bullishEntryStop
@@ -784,7 +704,7 @@ if barstate.islastconfirmedhistory or (barstate.islast and barstate.isconfirmed)
     array.clear(positionLines)
     array.clear(positionLabels)
 
-    if SHOW_POSITION_TOOL and isM5Chart and array.size(positionDirections) > 0
+    if SHOW_POSITION_TOOL and isExecChart and array.size(positionDirections) > 0
         int barMs = timeframe.in_seconds(timeframe.period) * 1000
         color chipBg = #0E1117
 
@@ -935,37 +855,37 @@ if barstate.islast and SHOW_HUD
 
     // ---- header ----
     table.cell(trendHud, 0, 0, "◆", text_color = C_ACCENT, bgcolor = C_HEADER, text_halign = text.align_center, text_size = HUD_TEXT_SIZE)
-    table.cell(trendHud, 1, 0, "EMA FVG CONTINUATION", text_color = C_TEXT, bgcolor = C_HEADER, text_halign = text.align_left, text_size = HUD_TEXT_SIZE)
+    table.cell(trendHud, 1, 0, "EMA FVG · " + str.upper(TF_PRESET), text_color = C_TEXT, bgcolor = C_HEADER, text_halign = text.align_left, text_size = HUD_TEXT_SIZE)
     table.cell(trendHud, 2, 0, progressBar, text_color = progressColor, bgcolor = C_HEADER, text_halign = text.align_center, text_size = HUD_TEXT_SIZE, text_font_family = font.family_monospace)
 
     // ---- trend ----
     hudSection(trendHud, 1, "TREND")
-    hudRow(trendHud, 2, "H1", getTrendText(h1Trend), getTrendColor(h1Trend))
-    hudRow(trendHud, 3, "M15", getTrendText(m15Trend), getTrendColor(m15Trend))
-    hudRow(trendHud, 4, "M5", getTrendText(m5Trend), getTrendColor(m5Trend))
+    hudRow(trendHud, 2, tfLabel(TF_DIR) + " · Direction", getTrendText(h1Trend), getTrendColor(h1Trend))
+    hudRow(trendHud, 3, tfLabel(TF_FVG) + " · FVG", getTrendText(m15Trend), getTrendColor(m15Trend))
+    hudRow(trendHud, 4, tfLabel(TF_EXEC) + " · Exec", getTrendText(m5Trend), getTrendColor(m5Trend))
     hudRow(trendHud, 5, "3 TF Alignment", trendAlignment ? "✔ ALIGNED" : "✖ BLOCKED", trendAlignment ? C_GREEN : C_RED)
 
     // ---- fvg zones ----
     hudSection(trendHud, 6, "FVG ZONES")
-    hudRow(trendHud, 7, "M15 FVG", h1FvgTrend == 0 ? "WAIT H1" : getChecklistText(m15FvgValid), h1FvgTrend == 0 ? C_NEUTRAL : getChecklistColor(m15FvgValid))
-    hudRow(trendHud, 8, "M5 FVG", h1FvgTrend == 0 ? "WAIT H1" : getChecklistText(m5FvgValid), h1FvgTrend == 0 ? C_NEUTRAL : getChecklistColor(m5FvgValid))
-    hudRow(trendHud, 9, "M15 + M5 FVGs", fvgSetsAvailable ? "✔ BOTH" : "WAITING", fvgSetsAvailable ? C_GREEN : C_NEUTRAL)
+    hudRow(trendHud, 7, tfLabel(TF_FVG) + " FVG", h1FvgTrend == 0 ? "WAIT " + tfLabel(TF_DIR) : getChecklistText(m15FvgValid), h1FvgTrend == 0 ? C_NEUTRAL : getChecklistColor(m15FvgValid))
+    hudRow(trendHud, 8, tfLabel(TF_EXEC) + " FVG", h1FvgTrend == 0 ? "WAIT " + tfLabel(TF_DIR) : getChecklistText(m5FvgValid), h1FvgTrend == 0 ? C_NEUTRAL : getChecklistColor(m5FvgValid))
+    hudRow(trendHud, 9, tfLabel(TF_FVG) + " + " + tfLabel(TF_EXEC) + " FVGs", fvgSetsAvailable ? "✔ BOTH" : "WAITING", fvgSetsAvailable ? C_GREEN : C_NEUTRAL)
     hudRow(trendHud, 10, "Overlap", fvgOverlapAvailable ? "◉ CONFLUENCE" : "NO OVERLAP", fvgOverlapAvailable ? C_AMBER : C_NEUTRAL)
 
     // ---- entry ----
     hudSection(trendHud, 11, "ENTRY")
     hudRow(trendHud, 12, "Zone Contact", hasTouchedSetup ? "✔ TOUCHED" : "WAITING", hasTouchedSetup ? C_AMBER : C_NEUTRAL)
 
-    string entryStatus = not isM5Chart ? "USE M5 CHART" :
+    string entryStatus = not isExecChart ? "USE " + tfLabel(TF_EXEC) + " CHART" :
          bullishEntrySignal ? "▲ BUY CONFIRMED" :
          bearishEntrySignal ? "▼ SELL CONFIRMED" :
          hasTriggeredSetup ? "TRIGGERED" :
          hasTouchedSetup ? "WAITING BREAK" : "WAITING"
 
-    color entryStatusColor = not isM5Chart ? C_AMBER :
+    color entryStatusColor = not isExecChart ? C_AMBER :
          bullishEntrySignal ? C_GREEN :
          bearishEntrySignal ? C_RED :
          hasTriggeredSetup ? C_GREEN :
          hasTouchedSetup ? C_AMBER : C_NEUTRAL
 
-    hudRow(trendHud, 13, "M5 Entry", entryStatus, entryStatusColor)
+    hudRow(trendHud, 13, tfLabel(TF_EXEC) + " Entry", entryStatus, entryStatusColor)
