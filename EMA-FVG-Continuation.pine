@@ -361,8 +361,8 @@ if newM15Close
              text = getFvgLabel(true, 1),
              text_size = size.tiny,
              text_color = getFvgText(true, 1, isRelevantFvg(1, bullishM15Top, bullishM15Bottom)),
-             text_halign = text.align_right,
-             text_valign = text.valign_center
+             text_halign = text.align_center,
+             text_valign = text.align_center
         )
 
         array.push(m15FvgBoxes, newBox)
@@ -390,8 +390,8 @@ if newM15Close
              text = getFvgLabel(true, -1),
              text_size = size.tiny,
              text_color = getFvgText(true, -1, isRelevantFvg(-1, bearishM15Top, bearishM15Bottom)),
-             text_halign = text.align_right,
-             text_valign = text.valign_center
+             text_halign = text.align_center,
+             text_valign = text.align_center
         )
 
         array.push(m15FvgBoxes, newBox)
@@ -471,8 +471,8 @@ if newM5Close
              text = getFvgLabel(false, 1),
              text_size = size.tiny,
              text_color = getFvgText(false, 1, isRelevantFvg(1, bullishM5Top, bullishM5Bottom)),
-             text_halign = text.align_right,
-             text_valign = text.valign_center
+             text_halign = text.align_center,
+             text_valign = text.align_center
         )
 
         array.push(m5FvgBoxes, newBox)
@@ -500,8 +500,8 @@ if newM5Close
              text = getFvgLabel(false, -1),
              text_size = size.tiny,
              text_color = getFvgText(false, -1, isRelevantFvg(-1, bearishM5Top, bearishM5Bottom)),
-             text_halign = text.align_right,
-             text_valign = text.valign_center
+             text_halign = text.align_center,
+             text_valign = text.align_center
         )
 
         array.push(m5FvgBoxes, newBox)
