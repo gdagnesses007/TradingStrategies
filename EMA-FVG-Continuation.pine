@@ -440,45 +440,6 @@ if newExecTfClose
     lastProcessedExecTfTime := execTfClosedTime
 
 // ==================================================
-// 13.5 DRAW FVG BOXES (LAST BAR ONLY, RELEVANT ZONES ONLY)
-// ==================================================
-
-drawFvgBox(bool isFvgTf, int leftTime, int direction, float zoneTop, float zoneBottom) =>
-    bool relevant = isRelevantFvg(direction, zoneTop, zoneBottom)
-    if relevant
-        array.push(fvgDrawnBoxes, box.new(
-             left = leftTime,
-             top = zoneTop,
-             right = time,
-             bottom = zoneBottom,
-             xloc = xloc.bar_time,
-             extend = extend.right,
-             bgcolor = getFvgFill(isFvgTf, direction, true),
-             border_color = getFvgBorder(isFvgTf, direction, true),
-             border_width = isFvgTf ? 2 : 1,
-             border_style = isFvgTf ? line.style_solid : line.style_dashed,
-             text = getFvgLabel(isFvgTf, direction),
-             text_size = size.tiny,
-             text_color = getFvgText(isFvgTf, direction, true),
-             text_halign = text.align_center,
-             text_valign = text.align_center))
-    relevant
-
-if barstate.islast
-    if array.size(fvgDrawnBoxes) > 0
-        for i = 0 to array.size(fvgDrawnBoxes) - 1
-            box.delete(array.get(fvgDrawnBoxes, i))
-        array.clear(fvgDrawnBoxes)
-
-    if array.size(fvgTfTops) > 0
-        for i = 0 to array.size(fvgTfTops) - 1
-            drawFvgBox(true, array.get(fvgTfLeftTimes, i), array.get(fvgTfDirections, i), array.get(fvgTfTops, i), array.get(fvgTfBottoms, i))
-
-    if array.size(execTfTops) > 0
-        for i = 0 to array.size(execTfTops) - 1
-            drawFvgBox(false, array.get(execTfLeftTimes, i), array.get(execTfDirections, i), array.get(execTfTops, i), array.get(execTfBottoms, i))
-
-// ==================================================
 // 14-16. CACHED CONFLUENCE + ENTRY ENGINE
 // ==================================================
 
@@ -490,6 +451,10 @@ var array<float> confluenceTops = array.new<float>()
 var array<float> confluenceBottoms = array.new<float>()
 var array<int> confluenceDirections = array.new<int>()
 var array<SetupState> confluenceStates = array.new<SetupState>()
+
+// Parallel to the stored zones: true when the zone is part of a confluence.
+var array<bool> fvgTfConfluent = array.new<bool>()
+var array<bool> execTfConfluent = array.new<bool>()
 
 var bool hasBullishFvgTf = false
 var bool hasBearishFvgTf = false
@@ -507,6 +472,15 @@ if rebuildConfluenceCache
     array.clear(confluenceBottoms)
     array.clear(confluenceDirections)
     array.clear(confluenceStates)
+    array.clear(fvgTfConfluent)
+    array.clear(execTfConfluent)
+    // (Pine loops count downwards when the end is below the start, so guard empty arrays.)
+    if array.size(fvgTfTops) > 0
+        for z = 0 to array.size(fvgTfTops) - 1
+            array.push(fvgTfConfluent, false)
+    if array.size(execTfTops) > 0
+        for z = 0 to array.size(execTfTops) - 1
+            array.push(execTfConfluent, false)
 
     hasBullishFvgTf := false
     hasBearishFvgTf := false
@@ -566,6 +540,8 @@ if rebuildConfluenceCache
                                     array.push(confluenceBottoms, overlapBottom)
                                     array.push(confluenceDirections, fvgDirection)
                                     array.push(confluenceStates, setup)
+                                    array.set(fvgTfConfluent, i, true)
+                                    array.set(execTfConfluent, j, true)
 
     // Drop states of pairs that no longer overlap.
     array<string> storedKeys = map.keys(setupStates)
@@ -574,6 +550,46 @@ if rebuildConfluenceCache
             string storedKey = array.get(storedKeys, k)
             if not map.contains(activeKeys, storedKey)
                 map.remove(setupStates, storedKey)
+
+// ==================================================
+// 13.5 DRAW FVG BOXES (LAST BAR ONLY, CONFLUENT ZONES ONLY)
+// ==================================================
+
+drawFvgBox(bool isFvgTf, int leftTime, int direction, float zoneTop, float zoneBottom) =>
+    array.push(fvgDrawnBoxes, box.new(
+         left = leftTime,
+         top = zoneTop,
+         right = time,
+         bottom = zoneBottom,
+         xloc = xloc.bar_time,
+         extend = extend.right,
+         bgcolor = getFvgFill(isFvgTf, direction, true),
+         border_color = getFvgBorder(isFvgTf, direction, true),
+         border_width = isFvgTf ? 2 : 1,
+         border_style = isFvgTf ? line.style_solid : line.style_dashed,
+         text = getFvgLabel(isFvgTf, direction),
+         text_size = size.tiny,
+         text_color = getFvgText(isFvgTf, direction, true),
+         text_halign = text.align_center,
+         text_valign = text.align_center))
+    true
+
+if barstate.islast
+    if array.size(fvgDrawnBoxes) > 0
+        for i = 0 to array.size(fvgDrawnBoxes) - 1
+            box.delete(array.get(fvgDrawnBoxes, i))
+        array.clear(fvgDrawnBoxes)
+
+    // Zones without confluence are not drawn.
+    if array.size(fvgTfTops) > 0 and array.size(fvgTfConfluent) == array.size(fvgTfTops)
+        for i = 0 to array.size(fvgTfTops) - 1
+            if array.get(fvgTfConfluent, i)
+                drawFvgBox(true, array.get(fvgTfLeftTimes, i), array.get(fvgTfDirections, i), array.get(fvgTfTops, i), array.get(fvgTfBottoms, i))
+
+    if array.size(execTfTops) > 0 and array.size(execTfConfluent) == array.size(execTfTops)
+        for i = 0 to array.size(execTfTops) - 1
+            if array.get(execTfConfluent, i)
+                drawFvgBox(false, array.get(execTfLeftTimes, i), array.get(execTfDirections, i), array.get(execTfTops, i), array.get(execTfBottoms, i))
 
 bool fvgTfValid = (
      confirmedDirTrend == 1 and hasBullishFvgTf
