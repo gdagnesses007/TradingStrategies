@@ -645,48 +645,112 @@ if overlapCount > 0
 bool fvgOverlapAvailable = overlapCount > 0
 
 // ==================================================
-// 16. LONG / SHORT POSITION DRAWINGS (1R / 2R / 3R)
+// 16. MAIN POSITION, ADD-ON SIGNALS AND POSITION DRAWINGS
 // ==================================================
 
-// Store the latest confirmed signals during the historical pass.
-// Draw position objects only once on the last confirmed chart bar.
-// This avoids creating/deleting drawing objects on every historical signal.
 fmtPrice(float price) =>
     POS_SHOW_PRICES ? "  ·  " + str.tostring(price, format.mintick) : ""
+
+// A single active position is allowed. Closed positions remain in the
+// drawing history for one hour after TP 3R or SL is reached.
+const int POSITION_RETENTION_MS = 60 * 60 * 1000
 
 var array<int> positionDirections = array.new<int>()
 var array<int> positionTimes = array.new<int>()
 var array<float> positionEntries = array.new<float>()
 var array<float> positionStops = array.new<float>()
+var array<int> positionExitTimes = array.new<int>()
+var bool hasClosedPosition = false
 
 var array<box> positionBoxes = array.new<box>()
 var array<line> positionLines = array.new<line>()
 var array<label> positionLabels = array.new<label>()
 
-if SHOW_POSITION_TOOL and isExecChart and barstate.isconfirmed
-    if bullishEntrySignal
-        float entryPrice = close
-        float stopPrice = bullishEntryStop
-        if entryPrice - stopPrice > syminfo.mintick
+// These are bar-local signals used only to draw add-on markers.
+bool additionalLongSignal = false
+bool additionalShortSignal = false
+bool tradeClosedThisBar = false
+bool activePositionNow = false
+int activePositionDirectionNow = 0
+
+if isExecChart and barstate.isconfirmed
+    // Remove completed position drawings after the one-hour retention window.
+    int pruneIndex = array.size(positionDirections) - 1
+    while pruneIndex >= 0
+        int exitTime = array.get(positionExitTimes, pruneIndex)
+        if not na(exitTime) and time_close - exitTime >= POSITION_RETENTION_MS
+            array.remove(positionDirections, pruneIndex)
+            array.remove(positionTimes, pruneIndex)
+            array.remove(positionEntries, pruneIndex)
+            array.remove(positionStops, pruneIndex)
+            array.remove(positionExitTimes, pruneIndex)
+        pruneIndex -= 1
+
+    // Locate the (only possible) active main position.
+    int activePositionIndex = na
+    if array.size(positionDirections) > 0
+        for i = 0 to array.size(positionDirections) - 1
+            if na(array.get(positionExitTimes, i))
+                activePositionIndex := i
+                break
+
+    // Manage the main position before evaluating new entries.
+    if not na(activePositionIndex)
+        int activeDirection = array.get(positionDirections, activePositionIndex)
+        float activeEntry = array.get(positionEntries, activePositionIndex)
+        float activeStop = array.get(positionStops, activePositionIndex)
+        float activeRisk = activeDirection == 1 ? activeEntry - activeStop : activeStop - activeEntry
+        float activeTarget = activeDirection == 1 ? activeEntry + activeRisk * 3.0 : activeEntry - activeRisk * 3.0
+
+        bool stopTouched = activeDirection == 1 ? low <= activeStop : high >= activeStop
+        bool targetTouched = activeDirection == 1 ? high >= activeTarget : low <= activeTarget
+
+        // If TP and SL are both inside the same candle, assume the conservative SL outcome.
+        if stopTouched or targetTouched
+            array.set(positionExitTimes, activePositionIndex, time_close)
+            tradeClosedThisBar := true
+            hasClosedPosition := true
+        else
+            activePositionNow := true
+            activePositionDirectionNow := activeDirection
+
+            // Further valid signals in the same direction are add-on opportunities,
+            // not independent positions. Opposite-direction signals are ignored.
+            additionalLongSignal := activeDirection == 1 and bullishEntrySignal
+            additionalShortSignal := activeDirection == -1 and bearishEntrySignal
+
+    // A new main position can only be opened when there is no active one.
+    // A position that closes on this candle does not get replaced on the same bar.
+    if na(activePositionIndex) and not tradeClosedThisBar
+        if bullishEntrySignal and not na(bullishEntryStop) and close - bullishEntryStop > syminfo.mintick
             array.push(positionDirections, 1)
             array.push(positionTimes, time)
-            array.push(positionEntries, entryPrice)
-            array.push(positionStops, stopPrice)
-
-    if bearishEntrySignal
-        float entryPrice = close
-        float stopPrice = bearishEntryStop
-        if stopPrice - entryPrice > syminfo.mintick
+            array.push(positionEntries, close)
+            array.push(positionStops, bullishEntryStop)
+            array.push(positionExitTimes, na)
+            hasClosedPosition := false
+            activePositionNow := true
+            activePositionDirectionNow := 1
+        else if bearishEntrySignal and not na(bearishEntryStop) and bearishEntryStop - close > syminfo.mintick
             array.push(positionDirections, -1)
             array.push(positionTimes, time)
-            array.push(positionEntries, entryPrice)
-            array.push(positionStops, stopPrice)
+            array.push(positionEntries, close)
+            array.push(positionStops, bearishEntryStop)
+            array.push(positionExitTimes, na)
+            hasClosedPosition := false
+            activePositionNow := true
+            activePositionDirectionNow := -1
 
+    // Keep the drawing history bounded without ever removing the newest active position.
     while array.size(positionDirections) > MAX_POSITION_DRAWINGS
         array.shift(positionDirections)
         array.shift(positionTimes)
         array.shift(positionEntries)
         array.shift(positionStops)
+        array.shift(positionExitTimes)
+
+plotshape(additionalLongSignal, title = "Add to LONG", style = shape.triangleup, location = location.belowbar, color = POS_PROFIT_COLOR, text = "ADD", textcolor = color.white, size = size.small)
+plotshape(additionalShortSignal, title = "Add to SHORT", style = shape.triangledown, location = location.abovebar, color = POS_LOSS_COLOR, text = "ADD", textcolor = color.white, size = size.small)
 
 // Position drawings are rendered only on the last confirmed bar.
 if barstate.islastconfirmedhistory or (barstate.islast and barstate.isconfirmed)
@@ -713,6 +777,8 @@ if barstate.islastconfirmedhistory or (barstate.islast and barstate.isconfirmed)
             int signalTime = array.get(positionTimes, i)
             float entryPrice = array.get(positionEntries, i)
             float stopPrice = array.get(positionStops, i)
+            int exitTime = array.get(positionExitTimes, i)
+            bool isActive = na(exitTime)
             bool isLong = direction == 1
             float riskDistance = isLong ? entryPrice - stopPrice : stopPrice - entryPrice
             float riskPct = riskDistance / entryPrice * 100
@@ -721,16 +787,14 @@ if barstate.islastconfirmedhistory or (barstate.islast and barstate.isconfirmed)
             float tp2 = isLong ? entryPrice + riskDistance * 2.0 : entryPrice - riskDistance * 2.0
             float tp3 = isLong ? entryPrice + riskDistance * 3.0 : entryPrice - riskDistance * 3.0
 
-            int rightTime = signalTime + POSITION_EXTENSION * barMs
+            int activeRightTime = math.max(signalTime + POSITION_EXTENSION * barMs, time_close + POSITION_EXTENSION * barMs)
+            int rightTime = isActive ? activeRightTime : exitTime + POSITION_RETENTION_MS
 
             // --- Profit zones: progressively stronger fill per R step ---
             box z1 = box.new(signalTime, math.max(entryPrice, tp1), rightTime, math.min(entryPrice, tp1), xloc = xloc.bar_time, bgcolor = color.new(POS_PROFIT_COLOR, 90), border_color = na)
             box z2 = box.new(signalTime, math.max(tp1, tp2), rightTime, math.min(tp1, tp2), xloc = xloc.bar_time, bgcolor = color.new(POS_PROFIT_COLOR, 84), border_color = na)
             box z3 = box.new(signalTime, math.max(tp2, tp3), rightTime, math.min(tp2, tp3), xloc = xloc.bar_time, bgcolor = color.new(POS_PROFIT_COLOR, 78), border_color = na)
-
-            // --- Risk zone ---
             box riskBox = box.new(signalTime, math.max(entryPrice, stopPrice), rightTime, math.min(entryPrice, stopPrice), xloc = xloc.bar_time, bgcolor = color.new(POS_LOSS_COLOR, 82), border_color = na)
-
 
             array.push(positionBoxes, z1)
             array.push(positionBoxes, z2)
@@ -755,10 +819,9 @@ if barstate.islastconfirmedhistory or (barstate.islast and barstate.isconfirmed)
             label stopLabel = label.new(rightTime, stopPrice, "SL" + fmtPrice(stopPrice), xloc = xloc.bar_time, style = label.style_label_left, color = color.new(POS_LOSS_COLOR, 10), textcolor = color.white, size = size.tiny)
             label tpLabel1 = label.new(rightTime, tp1, "TP 1R" + fmtPrice(tp1), xloc = xloc.bar_time, style = label.style_label_left, color = color.new(POS_PROFIT_COLOR, 30), textcolor = color.white, size = size.tiny)
             label tpLabel2 = label.new(rightTime, tp2, "TP 2R" + fmtPrice(tp2), xloc = xloc.bar_time, style = label.style_label_left, color = color.new(POS_PROFIT_COLOR, 20), textcolor = color.white, size = size.tiny)
-            label tpLabel3 = label.new(rightTime, tp3, "TP 3R" + fmtPrice(tp3), xloc = xloc.bar_time, style = label.style_label_left, color = color.new(POS_PROFIT_COLOR, 8), textcolor = color.white, size = size.tiny)
+            label tpLabel3 = label.new(rightTime, tp3, "TP 3R" + fmtPrice(tp3), xloc = xloc.bar_time, style = label.style_label_left, color = POS_PROFIT_COLOR, textcolor = color.white, size = size.tiny)
 
-            // Direction chip at the outer edge of the position
-            string chipText = (isLong ? "▲ LONG" : "▼ SHORT") + "  ·  risk " + str.tostring(riskPct, "#.##") + "%"
+            string chipText = (isLong ? "▲ LONG" : "▼ SHORT") + "  ·  risk " + str.tostring(riskPct, "#.##") + "%" + (isActive ? "" : "  ·  CLOSED")
             label chip = label.new(signalTime, tp3, chipText, xloc = xloc.bar_time, style = isLong ? label.style_label_lower_left : label.style_label_upper_left, color = chipBg, textcolor = isLong ? POS_PROFIT_COLOR : POS_LOSS_COLOR, size = size.small)
 
             array.push(positionLabels, entryLabel)
@@ -847,9 +910,10 @@ var table trendHud = table.new(
 if barstate.islast and SHOW_HUD
 
     // ---- setup progress (6 steps) ----
-    bool entryDone = bullishEntrySignal or bearishEntrySignal or hasTriggeredSetup
+    bool hudTouched = hasClosedPosition ? false : hasTouchedSetup
+    bool entryDone = activePositionNow or (not hasClosedPosition and (bullishEntrySignal or bearishEntrySignal or hasTriggeredSetup))
     int steps = (trendAlignment ? 1 : 0) + (fvgTfValid ? 1 : 0) + (execTfValid ? 1 : 0) +
-         (fvgOverlapAvailable ? 1 : 0) + (hasTouchedSetup ? 1 : 0) + (entryDone ? 1 : 0)
+         (fvgOverlapAvailable ? 1 : 0) + (hudTouched ? 1 : 0) + (entryDone ? 1 : 0)
     color progressColor = steps == 6 ? C_GREEN : steps >= 3 ? C_AMBER : C_NEUTRAL
     string progressBar = str.repeat("▰", steps) + str.repeat("▱", 6 - steps) + "  " + str.tostring(steps) + "/6"
 
@@ -874,15 +938,19 @@ if barstate.islast and SHOW_HUD
 
     // ---- entry ----
     hudSection(trendHud, 11, "ENTRY")
-    hudRow(trendHud, 12, "Zone Contact", hasTouchedSetup ? "✔ TOUCHED" : "WAITING", hasTouchedSetup ? C_AMBER : C_NEUTRAL)
+    hudRow(trendHud, 12, "Zone Contact", hudTouched ? "✔ TOUCHED" : "WAITING", hudTouched ? C_AMBER : C_NEUTRAL)
 
     string entryStatus = not isExecChart ? "USE " + tfLabel(TF_EXEC) + " CHART" :
+         activePositionNow ? (activePositionDirectionNow == 1 ? "▲ LONG ACTIVE" : "▼ SHORT ACTIVE") :
+         hasClosedPosition ? "WAITING NEW TRADE" :
          bullishEntrySignal ? "▲ BUY CONFIRMED" :
          bearishEntrySignal ? "▼ SELL CONFIRMED" :
          hasTriggeredSetup ? "TRIGGERED" :
          hasTouchedSetup ? "WAITING BREAK" : "WAITING"
 
     color entryStatusColor = not isExecChart ? C_AMBER :
+         activePositionNow ? (activePositionDirectionNow == 1 ? C_GREEN : C_RED) :
+         hasClosedPosition ? C_NEUTRAL :
          bullishEntrySignal ? C_GREEN :
          bearishEntrySignal ? C_RED :
          hasTriggeredSetup ? C_GREEN :
