@@ -11,6 +11,7 @@ type SetupState
     bool triggered
     int lastSeenBar
     float extremePrice
+    float lastOppositeBody
 
 // ==================================================
 // 1. CONFIGURATION
@@ -532,7 +533,7 @@ if rebuildConfluenceCache
                                     if map.contains(setupStates, setupKey)
                                         setup := map.get(setupStates, setupKey)
                                     else
-                                        setup := SetupState.new(false, na, false, bar_index, na)
+                                        setup := SetupState.new(false, na, false, bar_index, na, na)
                                         map.put(setupStates, setupKey, setup)
 
                                     map.put(activeKeys, setupKey, true)
@@ -614,9 +615,10 @@ bool hasTouchedSetup = false
 bool hasTriggeredSetup = false
 bool isExecChart = timeframe.in_seconds(timeframe.period) == timeframe.in_seconds(TF_EXEC)
 
-// Confirmation conditions do not depend on the zone: compute them once per bar.
-bool bullishBase = close > high[1] and close > ema20 and close > ema50 and ema20 > ema50
-bool bearishBase = close < low[1] and close < ema20 and close < ema50 and ema20 < ema50
+// The trigger compares the current close with the body boundary of the latest
+// opposing candle recorded for each setup. EMA and trend filters remain unchanged.
+bool bullishBase = close > ema20 and close > ema50 and ema20 > ema50
+bool bearishBase = close < ema20 and close < ema50 and ema20 < ema50
 bool canConfirmBase = barstate.isconfirmed and isExecChart and dirTrend == fvgTfTrend
 
 if overlapCount > 0
@@ -631,6 +633,7 @@ if overlapCount > 0
             setup.touched := true
             setup.touchBar := bar_index
             setup.extremePrice := fvgDirection == 1 ? low : high
+            setup.lastOppositeBody := fvgDirection == -1 and close > open ? open : fvgDirection == 1 and close < open ? open : na
         else if setup.touched and not setup.triggered
             setup.extremePrice := fvgDirection == 1 ? math.min(setup.extremePrice, low) : math.max(setup.extremePrice, high)
 
@@ -642,15 +645,26 @@ if overlapCount > 0
              dirTrend == fvgDirection
         )
 
-        if canConfirm and fvgDirection == 1 and bullishBase
+        bool bullishBodyBreak = not na(setup.lastOppositeBody) and close > setup.lastOppositeBody
+        bool bearishBodyBreak = not na(setup.lastOppositeBody) and close < setup.lastOppositeBody
+
+        if canConfirm and fvgDirection == 1 and bullishBase and bullishBodyBreak
             bullishEntrySignal := true
             bullishEntryStop := na(bullishEntryStop) ? setup.extremePrice : math.min(bullishEntryStop, setup.extremePrice)
             setup.triggered := true
 
-        if canConfirm and fvgDirection == -1 and bearishBase
+        if canConfirm and fvgDirection == -1 and bearishBase and bearishBodyBreak
             bearishEntrySignal := true
             bearishEntryStop := na(bearishEntryStop) ? setup.extremePrice : math.max(bearishEntryStop, setup.extremePrice)
             setup.triggered := true
+
+        // Record the current candle only after evaluating its close, so it can
+        // become the reference for a subsequent candle, never for itself.
+        if barstate.isconfirmed and setup.touched and not setup.triggered and bar_index > setup.touchBar
+            if fvgDirection == -1 and close > open
+                setup.lastOppositeBody := open
+            else if fvgDirection == 1 and close < open
+                setup.lastOppositeBody := open
 
         if setup.touched
             hasTouchedSetup := true
