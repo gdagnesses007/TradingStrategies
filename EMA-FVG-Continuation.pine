@@ -30,22 +30,25 @@ const int EMA_SLOW_LENGTH = 50
 string TF_PRESET = input.string(
      "Day Trading",
      "Timeframe Preset",
-     options = ["Day Trading", "Swing", "Position", "Macro", "Macro Cycle"],
+     options = ["Scalping", "Day Trading", "Swing", "Position", "Macro", "Macro Cycle"],
      group = "Timeframes",
-     tooltip = "Day Trading:  1H direction / 15m FVG / 5m execution\nSwing:  4H direction / 1H FVG / 15m execution\nPosition:  1D direction / 4H FVG / 1H execution\nMacro:  1W direction / 1D FVG / 4H execution\nMacro Cycle:  1M direction / 1W FVG / 1D execution\n\nPut the chart on the EXECUTION timeframe of the selected preset."
+     tooltip = "Scalping:  15m direction / 15m FVG / 5m execution\nDay Trading:  1H direction / 15m FVG / 5m execution\nSwing:  4H direction / 1H FVG / 15m execution\nPosition:  1D direction / 4H FVG / 1H execution\nMacro:  1W direction / 1D FVG / 4H execution\nMacro Cycle:  1M direction / 1W FVG / 1D execution\n\nPut the chart on the EXECUTION timeframe of the selected preset."
 )
 
-string TF_DIR = TF_PRESET == "Day Trading" ? "60" :
+string TF_DIR = TF_PRESET == "Scalping" ? "15" :
+     TF_PRESET == "Day Trading" ? "60" :
      TF_PRESET == "Swing" ? "240" :
      TF_PRESET == "Position" ? "D" :
      TF_PRESET == "Macro" ? "W" : "M"
 
-string TF_FVG = TF_PRESET == "Day Trading" ? "15" :
+string TF_FVG = TF_PRESET == "Scalping" ? "15" :
+     TF_PRESET == "Day Trading" ? "15" :
      TF_PRESET == "Swing" ? "60" :
      TF_PRESET == "Position" ? "240" :
      TF_PRESET == "Macro" ? "D" : "W"
 
-string TF_EXEC = TF_PRESET == "Day Trading" ? "5" :
+string TF_EXEC = TF_PRESET == "Scalping" ? "5" :
+     TF_PRESET == "Day Trading" ? "5" :
      TF_PRESET == "Swing" ? "15" :
      TF_PRESET == "Position" ? "60" :
      TF_PRESET == "Macro" ? "240" : "D"
